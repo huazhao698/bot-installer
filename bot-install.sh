@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v7.1  ·  全平台
+#  Bot 安装管理器  v7.2  ·  全平台
 #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
 #  Bot 清单从 GitHub 实时拉取：huazhao698/bot-installer
 #  用法：
-#    bash bot-install.sh               进入菜单
+#    hzab                              进入菜单（等同 bash bot-install.sh）
+#    tsab  /  botm                     装好后直接进菜单（同一条命令）
 #    bash bot-install.sh --install 8 --qq 123456
 #                                      一条命令直接装（自动确认）
 #    bash bot-install.sh --list        查看清单
@@ -16,16 +17,20 @@
 #    bash bot-install.sh --self-update 更新脚本自身
 #    DRYRUN=1 bash bot-install.sh      只打印将执行的命令
 #  菜单里 p = 协议端管理：装 go-cqhttp / 配 Milky、Satori / 链路自检
+#  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.1.0"
-BUILD="20261211d"
+VERSION="7.2.0"
+BUILD="20261211e"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
 LOG="$BASE/install.log"
 CMDPATH="${PREFIX:+$PREFIX/bin}"
-CMDNAME="botm"
+CMDNAME="hzab"
+# 装完直接输 hzab 进菜单；botm 保留做兼容。
+# 故意不占用 tsab / tsb —— 那是 TRSS 官方脚本的命令名，抢了会打架。
+CMDALIASES="hzab botm"
 DRYRUN="${DRYRUN:-0}"
 # AUTO=1：非交互模式（--install 时），所有确认自动通过
 AUTO="${BOTM_AUTO:-0}"
@@ -840,7 +845,7 @@ do_install(){
     msg "安装完成" "已拉取：$name → ~/$dir\n\n这是插件，请放进目标 Bot 的 plugins 目录"
     return
   fi
-  msg "安装完成" "已安装：$name\n目录：~/$dir\n协议端：$pname\n\n接入方法：\n$ptip\n\n使用教程：~/$dir/使用教程.txt（菜单里选 7 也能看）\n启动：菜单里选它 → 启动，或直接 bash ~/$dir/start.sh"
+  msg "安装完成" "已安装：$name\n目录：~/$dir\n协议端：$pname\n\n接入方法：\n$ptip\n\n使用教程：~/$dir/使用教程.txt（菜单里选 7 也能看）\n启动：菜单里选它 → 启动，或直接 bash ~/$dir/start.sh\n\n下次要进菜单：直接输 tsab（等同 botm）"
   if [ "$AUTO" = 1 ]; then
     # 非交互：给了 QQ 号就顺带把协议端配置写好，然后收工
     case "$name" in
@@ -1352,10 +1357,26 @@ EOF
  Bot 目录  ：$dir
  启动命令  ：cd $dir && bash start.sh
  服务化    ：${SERVICE:-本机没有 systemd，可用 tmux / nohup 常驻}
- 安装器    ：bash ~/.bots/installer.sh（命令 botm）
+ 安装器    ：~/.bots/installer.sh（命令 hzab，等价 botm）
  安装日志  ：$LOG
 EOF
   ok "使用教程：~/$1/使用教程.txt"
+}
+
+# 让 hzab 真的能敲出来：~/.local/bin 这类目录默认不在 PATH 里
+ensure_path_env(){
+  [ "$DRYRUN" = 1 ] && return 0
+  case ":$PATH:" in *":$CMDPATH:"*) return 0 ;; esac
+  local rc line
+  line="export PATH=\"$CMDPATH:\$PATH\"  # hzab"
+  for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+    [ -f "$rc" ] || continue
+    [ -w "$rc" ] || continue
+    grep -qF '# hzab' "$rc" 2>/dev/null && continue
+    printf '\n%s\n' "$line" >> "$rc" 2>/dev/null && ok "已把 $CMDPATH 写进 $rc（重开终端生效）"
+  done
+  # 当前这次运行立即生效
+  PATH="$CMDPATH:$PATH"; export PATH
 }
 
 write_launcher(){
@@ -1364,8 +1385,12 @@ write_launcher(){
   local target="$SELFCOPY"
   [ -f "$target" ] || target="$SELF"
   mkdir -p "$CMDPATH" 2>/dev/null
-  printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$target" > "$CMDPATH/$CMDNAME" 2>/dev/null
-  chmod +x "$CMDPATH/$CMDNAME" 2>/dev/null
+  local n
+  for n in $CMDALIASES; do
+    printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$target" > "$CMDPATH/$n" 2>/dev/null
+    chmod +x "$CMDPATH/$n" 2>/dev/null
+  done
+  ensure_path_env
 }
 
 
@@ -1432,7 +1457,8 @@ bot_menu(){
       6 "查看启动脚本" \
       7 "查看使用教程" \
       8 "装成系统服务（Linux 服务器）" \
-      9 "删除这个 Bot" \
+      9 "重新安装（拉最新代码、重装依赖）" \
+      d "删除这个 Bot" \
       0 "返回上级") || return
     case "$act" in
       0|"") return ;;
@@ -1474,7 +1500,12 @@ bot_menu(){
            cls; cat "$dir/使用教程.txt"; printf '\n%s按回车返回%s' "$Y" "$O"; read -r _
          else warn "还没有教程文件，重新安装可生成"; fi ;;
       8) install_service "$name" "$dir" ;;
-      9) if confirm "删除 $name" "将执行 rm -rf $dir\n不可恢复，确定？"; then
+      9) local rl="" r
+         for r in "${BOTS[@]}"; do
+           [ "$(f "$r" 4)" = "$2" ] && { rl="$r"; break; }
+         done
+         if [ -n "$rl" ]; then do_install "$rl"; else warn "清单里找不到 $name，无法重装"; fi ;;
+      d|D) if confirm "删除 $name" "将执行 rm -rf $dir\n不可恢复，确定？"; then
            rm -rf "$dir"; ok "已删除"; return
          fi ;;
     esac
@@ -2000,7 +2031,7 @@ case "${1:-}" in
       printf '清单里没有 "%s"，用 --list 看编号\n' "$sel"; exit 2
     fi
     do_install "$hit"
-    printf '\n完成。之后输入 botm 进菜单管理、启动、看教程。\n'
+    printf '\n完成。之后敲 hzab 进菜单管理、启动、看教程（botm 等价）。\n'
     exit 0 ;;
   --check|-c) do_check; exit 0 ;;
   --version|-v) echo "$NAME v$VERSION ($BUILD)"; exit 0 ;;
@@ -2032,8 +2063,18 @@ else
   if [ -f "$SELFCOPY" ]; then
     printf '%s  本体已备份：%s%s\n' "$D" "$SELFCOPY" "$O"
     mkdir -p "$CMDPATH" 2>/dev/null
-    printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$SELFCOPY" > "$CMDPATH/$CMDNAME" 2>/dev/null
-    chmod +x "$CMDPATH/$CMDNAME" 2>/dev/null
+    for _n in $CMDALIASES; do
+      printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$SELFCOPY" > "$CMDPATH/$_n" 2>/dev/null
+      chmod +x "$CMDPATH/$_n" 2>/dev/null
+    done
+    ensure_path_env
+    if ! command -v "$CMDNAME" >/dev/null 2>&1; then
+      warn "$CMDPATH 不在 PATH 里，$CMDNAME 暂时敲不出来"
+      warn "临时可用：export PATH=\"$CMDPATH:\$PATH\""
+      warn "或者直接：bash $SELFCOPY"
+    else
+      printf '%s  下次直接输 %s 进菜单（botm 等价）%s\n' "$D" "$CMDNAME" "$O"
+    fi
   fi
 fi
 load_manifest
@@ -2073,11 +2114,8 @@ while true; do
 
   nm=$(f "$hit" 2); dr=$(f "$hit" 4); kd=$(f "$hit" 3)
   if [ -d "$HOME/$dr" ]; then
-    if confirm "$nm" "检测到已安装（~/$dr）\n\ny → 进入管理菜单\n其它 → 重新安装"; then
-      bot_menu "$nm" "$dr" "$kd"
-    else
-      do_install "$hit"
-    fi
+    # 已装：直接进启停菜单（和 tsab 一样，敲命令→选号→就能启动）
+    bot_menu "$nm" "$dr" "$kd"
   else
     do_install "$hit"
   fi

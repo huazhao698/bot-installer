@@ -26,7 +26,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/mai
 | Windows | 装 [MSYS2](https://www.msys2.org/)，打开 **MINGW64** 终端 | 同上 |
 | WSL | `sudo apt install -y curl` | 同上 |
 
-装完会得到一个命令 **`botm`**，以后随时输 `botm` 就能进菜单。
+装完会得到一个命令 **`hzab`**（`botm` 是等价旧名），以后任意目录输 `hzab` 就回到菜单；
+已经装过的 Bot 会标 `[已安装]`，选编号直接进启停菜单（前台/后台启动、看输出、看教程、装服务、重装、删除）。
 
 ---
 
@@ -81,6 +82,7 @@ Bot 管理菜单：前台启动 / 后台启动 / 更新代码与依赖 / 看输�
 ## 命令行参数
 
 ```bash
+hzab                             # 菜单（= bash bot-install.sh）
 bash bot-install.sh              # 菜单
 bash bot-install.sh --install 8 --qq 123456789
                                  # 一条命令直接装（自动确认，go-cqhttp 会顺带写好配置）
@@ -133,7 +135,7 @@ TRSS-Yunzai v3 之后**没有 `#登录` 了**，QQ 登录交给协议端：
 
 ```
 ~/.bots/
-├── installer.sh     脚本本体（botm 指向它）
+├── installer.sh     脚本本体（hzab / botm 指向它）
 ├── bots.conf        清单缓存
 ├── install.log      安装日志
 ├── current.conf     最近安装的 Bot
@@ -151,6 +153,7 @@ TRSS-Yunzai v3 之后**没有 `#登录` 了**，QQ 登录交给协议端：
 | `bot-install.sh` | 主脚本（全部逻辑） |
 | `bots.conf` | Bot 清单（运行时实时拉取） |
 | `bot-install-termux.sh` | 兼容转发（老链接仍可用） |
+| `hzab`（安装后生成） | 菜单入口命令，落在 `$PREFIX/bin` 或 `~/.local/bin` |
 | `.github/workflows/validate.yml` | push 时校验语法与清单格式 |
 
 清单格式：
