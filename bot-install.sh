@@ -117,6 +117,7 @@ detect_env(){
   if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     SERVICE="systemd"
   fi
+  [ -n "$BOTM_SERVICE" ] && SERVICE="$BOTM_SERVICE"
 
   # 命令落地目录
   if [ "$OS" = termux ]; then
@@ -1013,7 +1014,7 @@ install_service(){
   fi
   [ -f "$dir/run.sh" ] || { warn "没有 run.sh，先重新安装这个 Bot"; return; }
   slug=$(printf '%s' "${dir#$HOME/}" | tr '/' '-' | tr 'A-Z' 'a-z')
-  unit="/etc/systemd/system/bot-$slug.service"
+  unit="${UNITDIR:-/etc/systemd/system}/bot-$slug.service"
   confirm "安装为系统服务" "写入 $unit\n开机自启 + 崩溃自动重启\n\n继续？" || return
   if [ "$DRYRUN" = 1 ]; then
     printf '%s   [模拟] 写 %s 并 systemctl enable --now bot-%s%s\n' "$D" "$unit" "$slug" "$O" >&2
