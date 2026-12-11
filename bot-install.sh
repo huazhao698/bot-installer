@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v7.0  ·  全平台
+#  Bot 安装管理器  v7.1  ·  全平台
 #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
 #  Bot 清单从 GitHub 实时拉取：huazhao698/bot-installer
 #  用法：
 #    bash bot-install.sh               进入菜单
+#    bash bot-install.sh --install 8 --qq 123456
+#                                      一条命令直接装（自动确认）
 #    bash bot-install.sh --list        查看清单
 #    bash bot-install.sh --check       环境自检
 #    bash bot-install.sh --verify      检查清单地址是否可用
@@ -16,8 +18,8 @@
 #  菜单里 p = 协议端管理：装 go-cqhttp / 配 Milky、Satori / 链路自检
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.0.0"
-BUILD="20261211c"
+VERSION="7.1.0"
+BUILD="20261211d"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -25,6 +27,8 @@ LOG="$BASE/install.log"
 CMDPATH="${PREFIX:+$PREFIX/bin}"
 CMDNAME="botm"
 DRYRUN="${DRYRUN:-0}"
+# AUTO=1：非交互模式（--install 时），所有确认自动通过
+AUTO="${BOTM_AUTO:-0}"
 export PATH="$HOME/.local/bin:$PATH"
 
 R=$'\033[1;31m'; G=$'\033[1;32m'; Y=$'\033[1;33m'; C=$'\033[1;36m'; D=$'\033[2m'; O=$'\033[0m'
@@ -289,6 +293,7 @@ menu(){
 
 msg(){
   printf '\n%s── %s ──%s\n%b\n' "$C" "$1" "$O" "$2" >&2
+  [ "$AUTO" = 1 ] && return 0
   printf '\n%s  按回车继续…%s' "$Y" "$O" >&2
   read -r _
 }
@@ -296,6 +301,10 @@ msg(){
 confirm(){
   local a
   printf '\n%s── %s ──%s\n%b\n\n' "$C" "$1" "$O" "$2" >&2
+  if [ "$AUTO" = 1 ]; then
+    printf '%s  自动模式：已确认%s\n' "$D" "$O" >&2
+    return 0
+  fi
   printf '%s  继续请输 y，其它键跳过: %s' "$Y" "$O" >&2
   read -r a
   [ "$a" = "y" ] || [ "$a" = "Y" ]
@@ -832,6 +841,14 @@ do_install(){
     return
   fi
   msg "安装完成" "已安装：$name\n目录：~/$dir\n协议端：$pname\n\n接入方法：\n$ptip\n\n使用教程：~/$dir/使用教程.txt（菜单里选 7 也能看）\n启动：菜单里选它 → 启动，或直接 bash ~/$dir/start.sh"
+  if [ "$AUTO" = 1 ]; then
+    # 非交互：给了 QQ 号就顺带把协议端配置写好，然后收工
+    case "$name" in
+      go-cqhttp)     [ -n "${BOTM_QQ:-}" ] && proto_gocq ;;
+      Lagrange*)     [ -n "${BOTM_QQ:-}" ] && proto_lagrange ;;
+    esac
+    return 0
+  fi
   if confirm "接协议端" "现在就给它接 QQ / 其他平台吗？\n之后也能从主菜单选 p 进入"; then
     proto_menu
   fi
@@ -925,7 +942,8 @@ cat > "$f" <<'EOF'
 
 第 2 步：启动
     bash start.sh
- 第一次启动会自动装 redis 相关依赖，看到
+ start.sh 会先确保 redis 在跑（没装会自动拉起），
+ 看到
     [Redis] 连接成功
  就对了。
 
@@ -971,7 +989,11 @@ cat > "$f" <<'EOF'
     masterQQ: 你的主号QQ（管理员）
     redis.host: 127.0.0.1
 
-第 2 步：启动 redis
+第 2 步：确认 redis
+ 一般不用手动管：start.sh 启动时会自动检测并拉起 redis。
+ 想手动确认：
+    redis-cli ping      （回 PONG 就是好的）
+ 真的没起来再执行：
     redis-server --daemonize yes
 
 第 3 步：启动 Bot
@@ -1202,48 +1224,43 @@ cat > "$f" <<'EOF'
 ========================================
  使用教程（go-cqhttp 协议端）
 ========================================
-go-cqhttp 是「协议端」，负责登录 QQ 并把消息转给 Bot，
-它自己不聊天，要配合 Yunzai 等 Bot 使用。
+它是「协议端」：负责登录 QQ、收发消息，自己不聊天，
+要把消息转给 Bot（TRSS-Yunzai 等）才算接通。
 
-第 1 步：生成配置
+★ 注意：不要运行 ./go-cqhttp 选「快速创建」向导。
+  菜单 p 会直接写好标准配置，向导反而会把配置写乱。
+
+第 1 步：先把 Bot 起起来
+ 回脚本主菜单，选你的 Bot（如 1 TRSS-Yunzai）→ 1 前台启动
+ 看到这行再继续：
+   启动 HTTP 服务器 http://[::]:2536
+
+第 2 步：让脚本写配置
+ 主菜单按 p → 1) go-cqhttp → 输入机器人 QQ 号
+ 生成的 ~/{DIR}/config.yml 关键一行是：
+   universal: ws://127.0.0.1:2536/OneBotv11
+ 这是「反向 WS」地址，协议端主动去连 Bot，
+ 不要改成 6700 / 5700（那是 ZeroBot 系的老习惯）。
+
+第 3 步：启动并登录
     cd ~/{DIR}
     ./go-cqhttp
- 首次运行会问你怎么生成配置文件，选：
-    2) 快速创建
- 然后按提示输入机器人 QQ 号与密码。
+ 终端出二维码用手机 QQ 扫；看到
+   「已连接至服务器」和「反向 WS 已连接」
+ 说明登录和接入一步到位。
 
-第 2 步：改配置（关键）
-    nano config.yml
- 需要确认的几项：
-    account:
-      uin: 机器人QQ号
-      password: 密码（留空则扫码登录）
-    message:
-      post-format: array
-    servers:
-      - http:
-          host: 127.0.0.1
-          port: 5700
-      - ws:
-          host: 127.0.0.1
-          port: 6700
+第 4 步：验证
+ 在群里 @机器人 发 #帮助，有菜单即全链路通。
 
-第 3 步：启动
-    ./go-cqhttp
- 出现二维码时用手机 QQ 扫码，或按提示滑块验证。
- 看到「已连接至服务器」即登录成功。
-
-第 4 步：让 Bot 连上来
- Yunzai 系：确保 Bot 配置里的 ws 地址是 ws://127.0.0.1:6700
- 启动 Bot 后，go-cqhttp 这边会打印「已连接」的 ws 客户端。
-
-第 5 步：验证
- 在群里 @机器人 发 #帮助，Bot 有回复即通。
+第 5 步：长期运行（可选）
+ 回 Bot 管理菜单 → 2 后台启动，或 8 装成 systemd 服务。
 
 常见问题
- 1) 登录失败提示版本过低：go-cqhttp 已归档，建议改用 NapCat
- 2) 扫码后一直转圈：关掉 VPN 再试，风控多半和 IP 有关
- 3) 端口冲突：改 config.yml 里的 5700/6700 为其它端口
+ 1) 一直重连：Bot 没起来，或 Bot 端口不是 2536
+ 2) 登录提示版本过低：go-cqhttp 已归档停更，改用 Lagrange（需 proot）
+ 3) 扫码一直转圈：关掉 VPN / 代理再试，风控多半和 IP 有关
+ 4) 想换端口：只改 config.yml 的 universal 一行，
+    Bot 侧的 2536 不要动（那是 TRSS-Yunzai 的默认监听端口）
 EOF
 ;;
 
@@ -1252,41 +1269,39 @@ cat > "$f" <<'EOF'
 ========================================
  使用教程（Lagrange.OneBot 协议端）
 ========================================
-注意：它是 .NET 自包含程序，依赖 glibc，
-      纯 Termux 下大概率报 "not found"，需要在 proot 容器里运行。
+它是 .NET 自包含程序，依赖 glibc：
+纯 Termux 里直接跑会报 not found / cannot execute，
+要在 proot 容器（ZeroTermux 里的 Ubuntu / Arch 都行）中运行。
 
-第 1 步：先判断能不能跑
+第 1 步：先确认能执行
     cd ~/{DIR}
-    ls
-    ./Lagrange.OneBot
- 如果报 cannot execute / not found，说明缺 glibc，
- 请在本脚本装好的 Arch/proot 容器里执行后续步骤。
+    ./Lagrange.OneBot --help
+ 报 not found 或 cannot execute → 换进 proot 容器再继续。
 
-第 2 步：生成配置
-    ./Lagrange.OneBot
- 首次运行会生成 appsettings.json，编辑它：
-    nano appsettings.json
- 关键项：
-    Account.Uin        机器人QQ号
-    Account.Password   密码，留空则扫码
-    SignServerUrl      签名服务地址（没有就留空）
-    QrCode             设为 true 直接在终端出二维码
+第 2 步：配置已由脚本写好
+ 主菜单按 p → 2) Lagrange.OneBot 可重新生成一份。
+ 文件：~/{DIR}/appsettings.json
+ 关键段（协议端反向连 Bot，不是等 Bot 来连你）：
+   "Type": "ReverseWebSocket",
+   "Host": "127.0.0.1", "Port": 2536, "Suffix": "/OneBotv11"
+ 把 Account.Uin 改成机器人 QQ 号，QrCode.Console 保持 true。
 
 第 3 步：启动并登录
     ./Lagrange.OneBot
- 终端出现二维码后用手机 QQ 扫码。
+ 终端出现二维码 → 手机 QQ 扫码。
 
-第 4 步：接入 Bot
- 默认 OneBot 服务监听 ws://127.0.0.1:8081
- 把 Yunzai 的 ws 地址改成这个端口。
-
-第 5 步：验证
+第 4 步：验证
  群里 @机器人 发 #帮助，有回复即通。
 
+第 5 步：长期运行（可选）
+ 服务器上用 Bot 管理菜单 → 8 装成 systemd 服务；
+ 手机端用菜单 → 2 后台启动。
+
 常见问题
- 1) 执行权限不足：chmod +x Lagrange.OneBot
- 2) 提示缺 libicu：proot 容器内 pacman -S icu
- 3) 登录风控：换网络环境或改用扫码登录
+ 1) 权限不足：chmod +x Lagrange.OneBot
+ 2) 缺 libicu：容器内 pacman -S icu 或 apt install libicu
+ 3) 二维码不显示：把 QrCode.Console 改成 true
+ 4) 连 2536 失败：先确认 Bot 已经启动并在监听
 EOF
 ;;
 
@@ -1699,9 +1714,11 @@ EOF
 proto_gocq(){
   local dir="$HOME/go-cqhttp" qq pass cfg
   [ -d "$dir" ] || { warn "还没装 go-cqhttp，回主菜单选第 8 项"; return 1; }
-  qq=$(ask "机器人 QQ 号" "机器人 QQ 号（纯数字）：")
-  printf '%s' "$qq" | grep -Eq '^[0-9]{5,12}$' || { warn "QQ 号格式不对"; return 1; }
-  pass=$(ask "密码（可留空）" "QQ 密码，留空则启动后扫码登录：")
+  qq="${BOTM_QQ:-}"
+  [ -n "$qq" ] || qq=$(ask "机器人 QQ 号" "机器人 QQ 号（纯数字）：")
+  printf '%s' "$qq" | grep -Eq '^[0-9]{5,12}$' || { warn "QQ 号格式不对：$qq"; return 1; }
+  pass="${BOTM_PROTOPASS:-}"
+  [ "$AUTO" = 1 ] || [ -n "$pass" ] || pass=$(ask "密码（可留空）" "QQ 密码，留空则启动后扫码登录：")
   cfg="$dir/config.yml"
   if [ -f "$cfg" ] && ! confirm "覆盖配置" "$cfg 已存在，会覆盖成新的，继续？"; then return 0; fi
   if [ "$DRYRUN" = 1 ]; then
@@ -1740,10 +1757,11 @@ proto_lagrange(){
   if [ "$DRYRUN" = 1 ]; then
     printf '%s  [模拟] 写 %s%s\n' "$D" "$f" "$O" >&2
   else
+    lqq="${BOTM_QQ:-}"; printf '%s' "$lqq" | grep -Eq '^[0-9]{5,12}$' || lqq=0
     cat > "$f" <<EOF
 {
   "Logging": { "LogLevel": { "Default": "Information" } },
-  "Account": { "Uin": 0, "Password": "", "Protocol": "Linux" },
+  "Account": { "Uin": $lqq, "Password": "${BOTM_PROTOPASS:-}", "Protocol": "Linux" },
   "QrCode": { "Console": true, "Linux": false },
   "Message": { "UseUnixTime": true },
   "SignServerUrl": "",
@@ -1953,14 +1971,49 @@ case "${1:-}" in
     [ "$okflag" = 1 ] || printf '拉取失败或校验不通过，保持当前版本（%s）\n' "$VERSION"
     exit 0 ;;
   --update|-u) load_manifest; printf '清单已更新：%s（%s 项）\n' "$MANIFEST_SRC" "${#BOTS[@]}"; exit 0 ;;
+  --install|-i)
+    # 一条命令直接装：--install <编号|名称> [--qq 机器人QQ] [--password 密码]
+    shift
+    sel=""; qqarg=""; passarg=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --qq)       qqarg="${2:-}";   shift 2 2>/dev/null || shift ;;
+        --password) passarg="${2:-}"; shift 2 2>/dev/null || shift ;;
+        -*)         shift ;;
+        *)          sel="$1"; shift ;;
+      esac
+    done
+    if [ -z "$sel" ]; then
+      printf '用法：bash %s --install <编号|名称> [--qq 机器人QQ] [--password 密码]\n' "$(basename "$0")"
+      printf '例：  bash %s --install 8 --qq 123456789\n' "$(basename "$0")"
+      exit 2
+    fi
+    AUTO=1; export BOTM_AUTO=1
+    [ -n "$qqarg" ]   && export BOTM_QQ="$qqarg"
+    [ -n "$passarg" ] && export BOTM_PROTOPASS="$passarg"
+    load_manifest
+    hit=""
+    for l in "${BOTS[@]}"; do
+      if [ "$(f "$l" 1)" = "$sel" ] || [ "$(f "$l" 2)" = "$sel" ]; then hit="$l"; break; fi
+    done
+    if [ -z "$hit" ]; then
+      printf '清单里没有 "%s"，用 --list 看编号\n' "$sel"; exit 2
+    fi
+    do_install "$hit"
+    printf '\n完成。之后输入 botm 进菜单管理、启动、看教程。\n'
+    exit 0 ;;
   --check|-c) do_check; exit 0 ;;
   --version|-v) echo "$NAME v$VERSION ($BUILD)"; exit 0 ;;
   --help|-h)
     do_list
-    printf '用法：\n  bash %s            进入菜单\n' "$(basename "$0")"
-    printf '  bash %s --list     查看支持列表\n' "$(basename "$0")"
-    printf '  bash %s --check    环境自检\n' "$(basename "$0")"
-    printf '  DRYRUN=1 bash %s   只打印命令，不真的执行\n\n' "$(basename "$0")"
+    printf '用法：\n  bash %s                         进入菜单\n' "$(basename "$0")"
+    printf '  bash %s --install 8 --qq 123456  一条命令直接装（自动确认）\n' "$(basename "$0")"
+    printf '  bash %s --list                  查看支持列表\n' "$(basename "$0")"
+    printf '  bash %s --check                 环境自检\n' "$(basename "$0")"
+    printf '  bash %s --verify                检查清单地址是否可用\n' "$(basename "$0")"
+    printf '  bash %s --update                刷新清单\n' "$(basename "$0")"
+    printf '  bash %s --self-update           更新脚本自身\n' "$(basename "$0")"
+    printf '  DRYRUN=1 bash %s                只打印命令，不真的执行\n\n' "$(basename "$0")"
     exit 0 ;;
 esac
 

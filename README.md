@@ -82,6 +82,8 @@ Bot 管理菜单：前台启动 / 后台启动 / 更新代码与依赖 / 看输�
 
 ```bash
 bash bot-install.sh              # 菜单
+bash bot-install.sh --install 8 --qq 123456789
+                                 # 一条命令直接装（自动确认，go-cqhttp 会顺带写好配置）
 bash bot-install.sh --list       # 清单
 bash bot-install.sh --check      # 环境自检
 bash bot-install.sh --verify     # 检查清单里所有地址是否还活着
@@ -90,6 +92,8 @@ bash bot-install.sh --self-update# 更新脚本自身
 DRYRUN=1 bash bot-install.sh     # 只打印将执行什么，不真装
 BOTM_MANIFEST=/path/bots.conf    # 用本地清单
 ```
+
+`--install` 也接受名字：`--install TRSS-Yunzai`、`--install ZeroBot-Plugin`。
 
 ---
 
@@ -154,7 +158,6 @@ TRSS-Yunzai v3 之后**没有 `#登录` 了**，QQ 登录交给协议端：
 ```
 id|名称|类型|目录|仓库地址(;分隔多源)|二进制直链|说明
 ```
-
 二进制直链支持按平台挑：`[linux-arm64]地址;[win-amd64]地址;…`，标签不匹配会明确报错，不会乱装。
 
 ---
