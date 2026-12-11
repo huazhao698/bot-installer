@@ -1,13 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/bash
 #============================================
-# 手机 Bot 安装管理器 · 引导脚本
-# 优先从本仓库取主脚本，取不到再回退到备用地址
+# Bot 安装管理器 · 引导脚本（全平台）
+# Android(Termux/ZeroTermux) / Linux / macOS / Windows(MSYS2) / WSL
+# 优先从本仓库取主脚本，取不到回退备用地址
 # 用法：bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
 #============================================
 BASE_URL="https://raw.githubusercontent.com/huazhao698/bot-installer/main"
 URLS=(
-  "$BASE_URL/bot-install-termux.sh"
-  "https://aka.doubaocdn.com/s/TG6GCSqR9H"
+  "$BASE_URL/bot-install.sh"
+  "https://aka.doubaocdn.com/s/3PB8LtUowf"
 )
 TMP="$HOME/.bots/installer.dl"
 mkdir -p "$HOME/.bots" 2>/dev/null
