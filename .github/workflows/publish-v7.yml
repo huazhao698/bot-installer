@@ -1,6 +1,8 @@
 name: publish-v7
 on:
-  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/publish-v7.yml'
 permissions:
   contents: write
 jobs:
@@ -35,5 +37,5 @@ jobs:
           git config user.name 'bot-installer'
           git config user.email 'bot@local'
           git add -A
-          git commit -m 'release: v7.0.0 全平台（10 Bot + 多协议 + 全平台资产）' || true
+          git commit -m 'release: v7.0.0 全平台（10 Bot + 全平台资产 + redis 自愈）' || true
           git push
