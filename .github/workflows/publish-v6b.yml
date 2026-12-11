@@ -1,0 +1,32 @@
+name: publish-v6b
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-v6b.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载并校验
+        env:
+          SRC: https://aka.doubaocdn.com/s/DUqV92CYh7
+          SHA: a0775f69ea65a393903fb854b0c743828f171e6ae13eb87e3b1617e83fed7617
+        run: |
+          set -e
+          curl -fsSL "$SRC" -o bot-install.sh
+          echo "$SHA  bot-install.sh" | sha256sum -c -
+          bash -n bot-install.sh
+          wc -c bot-install.sh
+      - name: 提交
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bot-install.sh
+          git commit -m "修正 systemd 单元目录可测与自更新" || echo "无变化"
+          git push
