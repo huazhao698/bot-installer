@@ -1,55 +1,59 @@
-# 手机 Bot 安装管理器
+# Bot 安装管理器（全平台）
 
-Termux / ZeroTermux 上的 Bot 一键安装脚本：多 Bot 安装、多端协议接入、装完自动生成《使用教程.txt》。
-
-## 文件说明
-
-- `bots.conf` —— Bot 清单（**核心**）。脚本每次启动都拉取本文件，改地址不用改脚本。
-- `install.sh` —— 引导脚本，优先从本仓库取主脚本，取不到回退备用地址。
-- `bot-install-termux.sh` —— 主脚本本体（上传后可用 `--self-update` 自动升级）。
+一套脚本，在 **Android(Termux/ZeroTermux) / Linux / macOS / Windows(MSYS2) / WSL** 上装 QQ Bot，带协议端管理。
 
 ## 安装
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
-# raw 有缓存时换 jsDelivr：
+# raw 有缓存时换：
 bash <(curl -fsSL https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh)
 ```
 
-## 能装什么
+## 文件
+
+- `bot-install.sh` —— 主脚本（全平台）
+- `bots.conf` —— Bot 清单，脚本每次启动实时拉取；二进制支持按平台挑选
+- `install.sh` —— 引导脚本，仓库优先、备用地址兜底
+- `bot-install-termux.sh` —— 旧名兼容转发
+- `.github/workflows/validate.yml` —— 每次 push 自动做语法与清单格式校验
+
+## 平台适配
+
+| 系统 | 包管理器 | 服务守护 |
+| --- | --- | --- |
+| Android / Termux | pkg | tmux / nohup |
+| Debian / Ubuntu | apt | systemd |
+| CentOS / RHEL / Fedora | dnf | systemd |
+| Arch / Manjaro | pacman | systemd |
+| Alpine | apk | 无 |
+| macOS | brew | tmux / nohup |
+| Windows / MSYS2 | pacman(msys) | 无 |
+
+Linux 服务器上可以把已装 Bot 一键装成 systemd 服务（开机自启、崩溃自动拉起）。
+
+## Bot 与协议端
 
 Bot：TRSS-Yunzai、Miao-Yunzai、Yunzai-Bot、Adachi-BOT、Zhenxun、LittlePaimon、ZeroBot、go-cqhttp、Lagrange.OneBot。
 
-协议端（主菜单 `p`）：
-
-- go-cqhttp —— Termux 原生可用，静态二进制，手机直接能跑
-- Lagrange.OneBot —— .NET 自包含，需 proot（glibc）
-- NapCat —— 需 Linux 版 QQ，手机装不了，给替代方案
-- Milky / Satori —— 自动写入 TRSS-Yunzai 的 `config/config/*.yaml`
-- ComWeChat 微信 —— 需 Windows，手机不支持
-- stdin —— 终端里直接调试，零配置
+协议端（主菜单 `p`）：go-cqhttp / Lagrange.OneBot / NapCat / Milky / Satori / ComWeChat / stdin，按平台真实可行性标注。
 
 Bot 侧接入点（TRSS-Yunzai v3 实测）：`ws://127.0.0.1:2536/OneBotv11`，协议端反向连接。
 
 ## 清单格式
 
 ```
-id|名称|类型|目录|仓库地址(多个用 ; 分隔)|二进制直链|说明
+id|名称|类型|目录|仓库地址(;分隔)|二进制直链|说明
 ```
 
-类型：`node` / `py` / `go` / `plugin` / `bin`。新增 Bot 在 `bots.conf` 末尾加一行即可，手机端下次启动自动生效。
+二进制直链支持多平台：`[linux-arm64]地址;[darwin-arm64]地址;[win-amd64]地址`，没匹配到就用第一个兜底。
 
 ## 命令
 
 ```bash
-bash bot-install-termux.sh --list          # 查看清单
-bash bot-install-termux.sh --check         # 环境自检
-bash bot-install-termux.sh --verify        # 检测清单地址是否可用
-bash bot-install-termux.sh --update        # 刷新清单
-bash bot-install-termux.sh --self-update   # 更新脚本自身
+bash bot-install.sh --list          # 清单
+bash bot-install.sh --check         # 平台与环境自检
+bash bot-install.sh --verify        # 清单地址是否可用
+bash bot-install.sh --update        # 刷新清单
+bash bot-install.sh --self-update   # 更新脚本自身
 ```
-
-## 说明
-
-- 不依赖任何云端服务，安装动作全在手机上完成。
-- 清单拉取失败先退本地缓存，再退脚本内置默认，断网也能开菜单。
