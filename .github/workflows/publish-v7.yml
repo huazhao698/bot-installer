@@ -1,0 +1,39 @@
+name: publish-v7
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  pub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验
+        run: |
+          set -e
+          mkdir -p /tmp/pub
+          curl -fsSL -o /tmp/pub/bot-install.sh https://aka.doubaocdn.com/s/2KT2SciENd
+          curl -fsSL -o /tmp/pub/bots.conf https://aka.doubaocdn.com/s/5dSCAwgUCg
+          curl -fsSL -o /tmp/pub/install.sh https://aka.doubaocdn.com/s/L7qRpSSihp
+          curl -fsSL -o /tmp/pub/bot-install-termux.sh https://aka.doubaocdn.com/s/6tXHrRDc1s
+          curl -fsSL -o /tmp/pub/README.md https://aka.doubaocdn.com/s/xSuwuerlHW
+          cd /tmp/pub
+          cat > sums.txt <<'EOF'
+          7c3869fa08f5f0c14eb4ed0f1f9bc5afc57f622b6dbc142cae0422b79ccf67ec  bot-install.sh
+          ebce68cfc7fec2e132505b10d3bfacb76dd1cd79e0e487d9b96fec05a66f2d59  bots.conf
+          0d0207c7706b6f84a217ba68d20104d14e2b4c67d3a0d84196eaf25b16201244  install.sh
+          2b0156084c7b24667eee92816e97367b73d5b5ec9cc70f7d455838930d519498  bot-install-termux.sh
+          c33001c2d2aab401fa2df6ca8a766767b924d90ae5d0dd8c803c9d2a0e31da90  README.md
+          EOF
+          sha256sum -c sums.txt
+      - name: 提交
+        run: |
+          set -e
+          cp /tmp/pub/bot-install.sh /tmp/pub/bots.conf /tmp/pub/install.sh /tmp/pub/bot-install-termux.sh /tmp/pub/README.md .
+          git config user.name 'bot-installer'
+          git config user.email 'bot@local'
+          git add -A
+          git commit -m 'release: v7.0.0 全平台（10 Bot + 多协议 + 全平台资产）' || true
+          git push
