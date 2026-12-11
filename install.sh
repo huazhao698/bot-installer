@@ -7,7 +7,7 @@
 BASE_URL="https://raw.githubusercontent.com/huazhao698/bot-installer/main"
 URLS=(
   "$BASE_URL/bot-install-termux.sh"
-  "https://aka.doubaocdn.com/s/2bpOGne0OZ"
+  "https://aka.doubaocdn.com/s/TG6GCSqR9H"
 )
 TMP="$HOME/.bots/installer.dl"
 mkdir -p "$HOME/.bots" 2>/dev/null
