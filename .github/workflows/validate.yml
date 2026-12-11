@@ -1,0 +1,27 @@
+name: validate
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 语法检查
+        run: |
+          bash -n bot-install-termux.sh
+          bash -n install.sh
+      - name: 清单格式检查
+        run: |
+          n=$(grep -c '^[0-9]' bots.conf || true)
+          echo "Bot 条数：$n"
+          [ "$n" -ge 3 ] || { echo "清单少于 3 条"; exit 1; }
+          grep -q 'TRSS-Yunzai' bots.conf || { echo "清单缺少 TRSS-Yunzai"; exit 1; }
+          bad=$(awk -F'|' 'NF && $0 !~ /^#/ && NF < 5 {print; c++} END{exit (c>0)}' bots.conf) || { echo "清单格式错误：$bad"; exit 1; }
+      - name: 脚本自检
+        run: PREFIX=/tmp bash bot-install-termux.sh --version
