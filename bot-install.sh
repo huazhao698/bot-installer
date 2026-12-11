@@ -1,29 +1,31 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v6.0  ·  全平台
-#  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine)
+#  Bot 安装管理器  v7.0  ·  全平台
+#  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
 #  Bot 清单从 GitHub 实时拉取：huazhao698/bot-installer
 #  用法：
-#    bash bot-install-termux.sh              进入菜单
-#    bash bot-install-termux.sh --list       查看清单
-#    bash bot-install-termux.sh --verify     检查清单地址是否可用
-#    bash bot-install-termux.sh --update     刷新清单
-#    bash bot-install-termux.sh --self-update 更新脚本自身
-#    DRYRUN=1 bash bot-install-termux.sh     只打印将执行的命令
+#    bash bot-install.sh               进入菜单
+#    bash bot-install.sh --list        查看清单
+#    bash bot-install.sh --check       环境自检
+#    bash bot-install.sh --verify      检查清单地址是否可用
+#    bash bot-install.sh --update      刷新清单
+#    bash bot-install.sh --self-update 更新脚本自身
+#    DRYRUN=1 bash bot-install.sh      只打印将执行的命令
 #  菜单里 p = 协议端管理：装 go-cqhttp / 配 Milky、Satori / 链路自检
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="6.0.0"
-BUILD="20261211b"
-SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+VERSION="7.0.0"
+BUILD="20261211c"
+SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
 LOG="$BASE/install.log"
-CMDPATH="$PREFIX/bin"
+CMDPATH="${PREFIX:+$PREFIX/bin}"
 CMDNAME="botm"
 DRYRUN="${DRYRUN:-0}"
+export PATH="$HOME/.local/bin:$PATH"
 
 R=$'\033[1;31m'; G=$'\033[1;32m'; Y=$'\033[1;33m'; C=$'\033[1;36m'; D=$'\033[2m'; O=$'\033[0m'
 
@@ -50,8 +52,9 @@ persist_self(){
 OS=""; OSNAME=""; PKG=""; SUDO=""; SERVICE=""; ARCH=""; ARCH_RAW=""
 detect_env(){
   local u id
-  u=$(uname -s 2>/dev/null || echo unknown)
-  ARCH_RAW=$(uname -m 2>/dev/null || echo unknown)
+  # BOTM_UNAME / BOTM_ARCH / BOTM_OSR 仅为自动化测试伪造平台保留
+  u="${BOTM_UNAME:-$(uname -s 2>/dev/null || echo unknown)}"
+  ARCH_RAW="${BOTM_ARCH:-$(uname -m 2>/dev/null || echo unknown)}"
   case "$ARCH_RAW" in
     aarch64|arm64)   ARCH="arm64" ;;
     x86_64|amd64)    ARCH="amd64" ;;
@@ -71,7 +74,7 @@ detect_env(){
         OS="msys"; PKG="pacman"; OSNAME="Windows / MSYS2"
         ;;
       Linux)
-        id=$(. /etc/os-release 2>/dev/null && echo "${ID:-} ${ID_LIKE:-}")
+        id=$(. "${BOTM_OSR:-/etc/os-release}" 2>/dev/null && echo "${ID:-} ${ID_LIKE:-}")
         case "$id" in
           *debian*|*ubuntu*|*kali*|*raspbian*|*deepin*) OS="debian" ;;
           *fedora*|*rhel*|*centos*|*rocky*|*alma*)      OS="redhat" ;;
@@ -88,7 +91,7 @@ detect_env(){
           suse)   PKG="zypper" ;;
           *)      PKG="" ;;
         esac
-        if grep -qi microsoft /proc/version 2>/dev/null; then
+        if [ "${BOTM_WSL:-0}" = 1 ] || grep -qi microsoft /proc/version 2>/dev/null; then
           OSNAME="WSL / $OS"
         else
           OSNAME="Linux / $OS"
@@ -140,10 +143,24 @@ pkgname(){   # 通用名 → 本平台包名
         msys)  echo "mingw-w64-x86_64-nodejs" ;;
         *)     echo nodejs ;;
       esac ;;
+    npm)
+      case "$OS" in
+        macos) echo node ;;
+        msys)  echo "mingw-w64-x86_64-nodejs" ;;
+        alpine) echo nodejs ;;
+        *)     echo npm ;;
+      esac ;;
     python)
       case "$OS" in
         termux) echo python ;;
         macos)  echo python3 ;;
+        msys)   echo "mingw-w64-x86_64-python" ;;
+        *)      echo python3 ;;
+      esac ;;
+    venv)
+      case "$OS" in
+        debian) echo python3-venv ;;
+        redhat) echo python3-devel ;;
         msys)   echo "mingw-w64-x86_64-python" ;;
         *)      echo python3 ;;
       esac ;;
@@ -152,17 +169,24 @@ pkgname(){   # 通用名 → 本平台包名
         termux) echo golang ;;
         macos)  echo go ;;
         msys)   echo "mingw-w64-x86_64-go" ;;
-        alpine) echo go ;;
-        arch)   echo go ;;
-        *)      echo golang ;;
+        *)      echo go ;;
       esac ;;
     redis)
       case "$OS" in
         debian) echo redis-server ;;
+        msys)   echo "mingw-w64-x86_64-redis" ;;
         *)      echo redis ;;
       esac ;;
-    unzip)
-      echo unzip ;;
+    build)
+      case "$OS" in
+        debian) echo build-essential ;;
+        redhat) echo "gcc gcc-c++ make" ;;
+        arch)   echo base-devel ;;
+        alpine) echo build-base ;;
+        suse)   echo "gcc gcc-c++ make" ;;
+        termux) echo "clang make" ;;
+        *)      echo "" ;;
+      esac ;;
     *)
       echo "$g" ;;
   esac
@@ -170,17 +194,26 @@ pkgname(){   # 通用名 → 本平台包名
 
 pkg_update(){
   case "$PKG" in
+    pkg)         pkg update -y ;;
     apt|apt-get) $SUDO apt-get update -y ;;
     apk)         $SUDO apk update ;;
     pacman)      $SUDO pacman -Sy --noconfirm ;;
+    dnf)         $SUDO dnf makecache -y ;;
+    yum)         $SUDO yum makecache -y ;;
+    zypper)      $SUDO zypper --non-interactive refresh ;;
     brew)        brew update ;;
     *)           return 1 ;;
   esac
 }
 
 pkg_install(){
-  local -a names=(); local n
-  for n in "$@"; do names+=("$(pkgname "$n")"); done
+  local -a names=(); local n p w
+  for n in "$@"; do
+    p=$(pkgname "$n")
+    [ -n "$p" ] || continue
+    # build 之类的复合项拆成多个包名
+    for w in $p; do names+=("$w"); done
+  done
   [ "${#names[@]}" -gt 0 ] || return 1
   case "$PKG" in
     pkg)     pkg install -y "${names[@]}" ;;
@@ -195,7 +228,7 @@ pkg_install(){
 
 # 二进制资产按平台挑选：[linux-arm64]url;[linux-amd64]url;...
 pick_binurl(){
-  local spec="$1" item tag url plat fallback=""
+  local spec="$1" item tag url plat plain=""
   case "$OS" in
     termux|linux|debian|redhat|arch|alpine|suse) plat="linux-$ARCH" ;;
     macos)  plat="darwin-$ARCH" ;;
@@ -209,20 +242,19 @@ pick_binurl(){
       \[*\]*)
         tag="${item%%]*}"; tag="${tag#[}"
         url="${item#*]}"
-        [ -z "$fallback" ] && fallback="$url"
         case ",$tag," in
           *",$plat,"*) echo "$url"; unset IFS; return 0 ;;
           *",$OS,"*)   echo "$url"; unset IFS; return 0 ;;
         esac
         ;;
       *)
-        echo "$item"; unset IFS; return 0
+        plain="$item"   # 无标签的通用地址，只有在没有任何标签命中时才用
         ;;
     esac
   done
   unset IFS
-  [ -n "$fallback" ] && { echo "$fallback"; return 0; }
-  return 1
+  [ -n "$plain" ] && { echo "$plain"; return 0; }
+  return 1   # 有标签但都对不上：明确失败，绝不乱装别的架构
 }
 
 detect_env
@@ -236,6 +268,9 @@ ok(){   printf '%s  ✔ %s%s\n' "$G" "$*" "$O"; lograw "OK   $*"; }
 warn(){ printf '%s  ! %s%s\n' "$Y" "$*" "$O"; lograw "WARN $*"; }
 die(){  printf '\n%s  ✘ %s%s\n\n  日志：%s\n\n' "$R" "$*" "$O" "$LOG"; lograw "FAIL $*"; exit 1; }
 cls(){  clear 2>/dev/null >&2 || printf '\033[H\033[2J\033[3J' >&2; }
+
+# macOS 的 sed -i 必须带备份后缀，GNU sed 不能带，这里统一判一次
+if sed --version >/dev/null 2>&1; then SEDI=(sed -i); else SEDI=(sed -i ''); fi
 
 #------------------------------------------------------------
 #  菜单（界面走 stderr，答案走 stdout，避免被 $( ) 吞掉）
@@ -303,8 +338,9 @@ DEFAULT_BOTS=(
 "5|Zhenxun|py|zhenxun_bot|https://github.com/zhenxun-org/zhenxun_bot||需 PostgreSQL 与 playwright，手机不建议"
 "6|LittlePaimon|plugin|LittlePaimon|https://github.com/CMHopeSunshine/LittlePaimon||原神插件，需先有 NoneBot 环境"
 "7|ZeroBot|go|ZeroBot|https://github.com/wdvxdr1123/ZeroBot||Go 框架，需自己写 main.go"
-"8|go-cqhttp|bin|go-cqhttp||[linux-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_arm64.tar.gz;[linux-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_amd64.tar.gz;[linux-armv7]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_armv7.tar.gz;[darwin-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_arm64.tar.gz;[darwin-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_amd64.tar.gz;[win-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_amd64.zip|QQ 协议端，静态二进制，全平台可用"
-"9|Lagrange.OneBot|bin|Lagrange||[linux-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-arm64_net9.0_SelfContained.tar.gz;[linux-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-x64_net9.0_SelfContained.tar.gz;[darwin-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_osx-arm64_net9.0_SelfContained.tar.gz;[win-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_win-x64_net9.0_SelfContained.zip|QQ 协议端，.NET 自包含，需 glibc/NET 运行时"
+"8|go-cqhttp|bin|go-cqhttp||[linux-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_arm64.tar.gz;[linux-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_amd64.tar.gz;[linux-armv7]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_armv7.tar.gz;[linux-386]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_386.tar.gz;[darwin-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_arm64.tar.gz;[darwin-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_amd64.tar.gz;[win-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_amd64.zip;[win-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_arm64.zip;[win-386]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_386.zip|QQ 协议端，静态二进制，全平台可用"
+"9|Lagrange.OneBot|bin|Lagrange||[linux-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-arm64_net9.0_SelfContained.tar.gz;[linux-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-x64_net9.0_SelfContained.tar.gz;[linux-armv7]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-arm_net9.0_SelfContained.tar.gz;[darwin-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_osx-arm64_net9.0_SelfContained.tar.gz;[darwin-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_osx-x64_net9.0_SelfContained.tar.gz;[win-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_win-x64_net9.0_SelfContained.zip|QQ 协议端，.NET 自包含，需 glibc/NET 运行时"
+"10|ZeroBot-Plugin|gobuild|ZeroBot-Plugin|https://github.com/FloatTech/ZeroBot-Plugin||开箱即用的 Go 成品 Bot（自带 main.go），编译后直接跑"
 )
 
 #------------------------------------------------------------
@@ -328,7 +364,7 @@ parse_manifest(){
     case "$line" in ''|'#'*) continue ;; esac
     id="${line%%|*}"
     case "$id" in ''|*[!0-9]*) continue ;; esac
-    [ "$(printf '%s' "$line" | awk -F'|' '{print NF}')" -ge 5 ] || continue
+    case "$line" in *\|*\|*\|*\|*) ;; *) continue ;; esac
     out+=("$line"); n=$((n+1))
   done < "$f"
   [ "$n" -ge 3 ] || return 1
@@ -338,6 +374,11 @@ parse_manifest(){
 
 load_manifest(){
   local u tmp="$BASE/.manifest.tmp"
+  # 指定清单（离线/自建清单）：BOTM_MANIFEST=/path/to/bots.conf
+  if [ -n "${BOTM_MANIFEST:-}" ] && parse_manifest "$BOTM_MANIFEST" 2>/dev/null; then
+    MANIFEST_SRC="指定清单 $BOTM_MANIFEST"
+    return 0
+  fi
   if [ "$DRYRUN" != 1 ] && command -v curl >/dev/null 2>&1; then
     for u in "${MANIFEST_URLS[@]}"; do
       if curl -fsSL --connect-timeout 6 --max-time 12 -o "$tmp" "$u" 2>/dev/null \
@@ -391,10 +432,165 @@ ensure_pnpm(){
   command -v pnpm >/dev/null 2>&1 && return 0
   printf '\n%s安装 pnpm（统一用 npm 装，别用系统包管理器装 pnpm）…%s\n' "$Y" "$O" >&2
   [ "$DRYRUN" = 1 ] && return 0
-  npm i -g pnpm >>"$LOG" 2>&1 || npm i -g pnpm@latest >>"$LOG" 2>&1 \
-    || die "pnpm 安装失败，检查网络后重试"
+  npm i -g pnpm >>"$LOG" 2>&1 \
+    || npm i -g --prefix "$HOME/.local" pnpm >>"$LOG" 2>&1 \
+    || ( command -v corepack >/dev/null 2>&1 && corepack enable pnpm >>"$LOG" 2>&1 )
   hash -r
-  command -v pnpm >/dev/null 2>&1 || die "pnpm 装完仍找不到，检查 npm 全局路径"
+  export PATH="$HOME/.local/bin:$PATH"
+  command -v pnpm >/dev/null 2>&1 || die "pnpm 安装失败，手动执行：npm i -g pnpm"
+  ok "pnpm $(pnpm -v 2>/dev/null)"
+}
+
+#------------------------------------------------------------
+#  网络下载：直连失败自动走镜像
+#------------------------------------------------------------
+dl(){
+  local url="$1" out="$2" alt=""
+  [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 下载 %s%s\n' "$D" "$url" "$O" >&2; return 0; }
+  rm -f "$out"
+  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 -o "$out" "$url" 2>/dev/null && [ -s "$out" ]; then
+    return 0
+  fi
+  case "$url" in
+    https://github.com/*|https://raw.githubusercontent.com/*) alt="https://ghproxy.net/$url" ;;
+  esac
+  if [ -n "$alt" ]; then
+    warn "直连失败，走镜像重试"
+    curl -fL --retry 2 --connect-timeout 15 -o "$out" "$alt" 2>/dev/null && [ -s "$out" ] && return 0
+  fi
+  return 1
+}
+
+#------------------------------------------------------------
+#  Node 版本兜底：系统源太旧就装官方 LTS 到 ~/.local/node
+#  （CentOS 7 / Debian 11 / 部分 WSL 的系统 nodejs 只有 10~12，
+#    Yunzai 系至少要 18，不处理就是装完跑不起来）
+#------------------------------------------------------------
+NODE_DIR="$HOME/.local/node"
+node_major(){ node -v 2>/dev/null | sed 's/^v//' | cut -d. -f1; }
+node_plat(){
+  case "$OS-$ARCH" in
+    macos-arm64) echo darwin-arm64 ;;
+    macos-amd64) echo darwin-x64 ;;
+    msys-*)      echo win-x64 ;;
+    *-arm64)     echo linux-arm64 ;;
+    *-armv7)     echo linux-armv7l ;;
+    *-386)       echo linux-x86 ;;
+    *)           echo linux-x64 ;;
+  esac
+}
+ensure_node(){
+  local cur plat name url
+  cur=$(node_major)
+  if [ -n "$cur" ] && [ "$cur" -ge 18 ] 2>/dev/null; then
+    ok "Node v$cur 满足要求（≥18）"
+    return 0
+  fi
+  if [ -n "$cur" ]; then
+    warn "检测到 Node v$cur，低于 18，Yunzai 系跑不起来，改用官方 LTS"
+  fi
+  need curl curl
+  # 先按平台包装一次（Arch/Alpine/Termux 的源通常都是新版），失败不致命
+  if [ "$DRYRUN" = 1 ]; then
+    printf '%s   [模拟] 安装 nodejs 并校验版本%s\n' "$D" "$O" >&2
+    return 0
+  fi
+  if [ -n "$PKG" ]; then
+    lograw "\$ $PKG install $(pkgname node)"
+    pkg_install node 2>&1 | tee -a "$LOG" || true
+    hash -r
+  fi
+  cur=$(node_major)
+  if [ -n "$cur" ] && [ "$cur" -ge 18 ] 2>/dev/null; then
+    ok "Node v$cur 已就绪"
+    return 0
+  fi
+
+  if [ "$OS" = termux ]; then
+    die "Termux 自带源应能装到新版 Node；请先 pkg update && pkg install -y nodejs 后重试"
+  fi
+  if [ "$OS" = msys ]; then
+    die "MSYS2 请执行：pacman -S --needed mingw-w64-x86_64-nodejs 后重试"
+  fi
+
+  plat=$(node_plat)
+  say "下载 Node LTS（$plat）"
+  [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 下载 node-v22 latest %s 到 %s%s\n' "$D" "$plat" "$NODE_DIR" "$O" >&2; return 0; }
+  name=$(curl -fsSL --max-time 20 "https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt" 2>/dev/null \
+         | grep -o "node-v[0-9.]*-$plat.tar.gz" | head -1)
+  [ -n "$name" ] || die "取不到 Node 版本号（网络问题）。手动装 Node 18+ 后重试"
+  url="https://nodejs.org/dist/latest-v22.x/$name"
+  mkdir -p "$NODE_DIR" || die "建不了 $NODE_DIR"
+  dl "$url" "$BASE/node.tar.gz" || die "Node 下载失败：$url"
+  tar -xzf "$BASE/node.tar.gz" -C "$NODE_DIR" --strip-components=1 2>>"$LOG" \
+    || die "Node 解压失败，看日志 $LOG"
+  rm -f "$BASE/node.tar.gz"
+  export PATH="$NODE_DIR/bin:$PATH"
+  hash -r
+  cur=$(node_major)
+  [ -n "$cur" ] && [ "$cur" -ge 18 ] 2>/dev/null || die "Node 仍不可用，检查 $NODE_DIR/bin"
+  ok "已装 Node $(node -v) → $NODE_DIR（后续启动脚本已带上这个 PATH）"
+  NODE_PREFIX_LINE="export PATH=\"$NODE_DIR/bin:\$PATH\""
+}
+
+#------------------------------------------------------------
+#  redis：Yunzai 系硬依赖，没有它 Bot 启动即退出
+#------------------------------------------------------------
+ensure_redis(){
+  if [ "$DRYRUN" = 1 ]; then
+    printf '%s   [模拟] 确保 redis 可用并启动（6379）%s\n' "$D" "$O" >&2
+    return 0
+  fi
+  if ! command -v redis-server >/dev/null 2>&1; then
+    if [ "$OS" = msys ]; then
+      warn "Windows/MSYS2 没有 redis 包：请装 Memurai，或用 Docker 跑 redis，否则 Yunzai 系起不来"
+      return 0
+    fi
+    say "安装 redis（Yunzai 系必需）"
+    pkg_install redis >>"$LOG" 2>&1 || warn "redis 装不上，自动更新索引再试"
+    hash -r
+    command -v redis-server >/dev/null 2>&1 || { pkg_update >>"$LOG" 2>&1; pkg_install redis >>"$LOG" 2>&1; hash -r; }
+  fi
+  command -v redis-server >/dev/null 2>&1 || { warn "redis-server 仍不可用，Bot 启动时会报 Redis 连接错误"; return 0; }
+  if command -v redis-cli >/dev/null 2>&1 && redis-cli ping 2>/dev/null | grep -q PONG; then
+    ok "redis 已在运行"
+    return 0
+  fi
+  [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] redis-server --daemonize yes%s\n' "$D" "$O" >&2; return 0; }
+  redis-server --daemonize yes --port 6379 >>"$LOG" 2>&1 || true
+  sleep 1
+  if command -v redis-cli >/dev/null 2>&1; then
+    redis-cli ping 2>/dev/null | grep -q PONG && ok "redis 已启动（6379）" || warn "redis 启动失败，见 $LOG"
+  else
+    ok "已执行 redis 启动命令"
+  fi
+}
+
+#------------------------------------------------------------
+#  依赖安装：失败自动换国内镜像
+#------------------------------------------------------------
+pnpm_install(){
+  local dir="$1"
+  if [ "$DRYRUN" = 1 ]; then
+    printf '%s   [模拟] cd %s && pnpm i%s\n' "$D" "$dir" "$O" >&2; return 0
+  fi
+  ( cd "$dir" || exit 1
+    pnpm i 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+    echo "  ! 默认源失败，切 registry.npmmirror.com 重试" | tee -a "$LOG"
+    pnpm i --registry=https://registry.npmmirror.com 2>&1 | tee -a "$LOG"
+    exit "${PIPESTATUS[0]}" )
+}
+
+py_pip(){
+  local dir="$1"; shift
+  if [ "$DRYRUN" = 1 ]; then
+    printf '%s   [模拟] cd %s && pip install %s%s\n' "$D" "$dir" "$*" "$O" >&2; return 0
+  fi
+  ( cd "$dir" || exit 1
+    .venv/bin/pip install "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+    echo "  ! 默认源失败，切清华镜像重试" | tee -a "$LOG"
+    .venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "$@" 2>&1 | tee -a "$LOG"
+    exit "${PIPESTATUS[0]}" )
 }
 
 #------------------------------------------------------------
@@ -416,11 +612,30 @@ clone_repo(){
 }
 
 write_start(){
-  local dir="$HOME/$1" cmd="$2"
+  local dir="$HOME/$1" cmd="$2" need_redis="${3:-}" pre="${NODE_PREFIX_LINE:-}"
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 写 start.sh：%s%s\n' "$D" "$cmd" "$O" >&2; return 0; }
-  printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\n%s\n' "$cmd" > "$dir/run.sh"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'cd "$(dirname "$0")" || exit 1\n'
+    [ -n "$pre" ] && printf '%s\n' "$pre"
+    if [ "$need_redis" = redis ]; then
+      printf '# 每次启动前确保 redis 在跑（Yunzai 系没有 redis 会直接退出）\n'
+      printf 'if command -v redis-server >/dev/null 2>&1; then\n'
+      printf '  redis-cli ping >/dev/null 2>&1 || redis-server --daemonize yes --port 6379 >/dev/null 2>&1\n'
+      printf 'fi\n'
+    fi
+    printf '%s\n' "$cmd"
+  } > "$dir/run.sh"
   chmod +x "$dir/run.sh" 2>/dev/null
-  printf '#!/usr/bin/env bash\ncd "$(dirname "$0")"\nbash ./run.sh\nexec bash\n' > "$dir/start.sh"
+  cat > "$dir/start.sh" <<'EOF'
+#!/usr/bin/env bash
+cd "$(dirname "$0")" || exit 1
+bash ./run.sh
+code=$?
+echo
+echo "★ 程序已退出（退出码 $code）。按回车关闭窗口。"
+read -r _
+EOF
   chmod +x "$dir/start.sh" 2>/dev/null
 }
 
@@ -428,49 +643,90 @@ write_start(){
 #  各类型安装器
 #------------------------------------------------------------
 inst_node(){
-  local name="$1" dir="$2" repos="$3"
-  need git git; need node nodejs; ensure_pnpm
+  local name="$1" dir="$2" repos="$3" entry="" startcmd="" rs=""
+  need git git; ensure_node; ensure_pnpm
   clone_repo "$dir" "$repos"
-  [ "$DRYRUN" = 1 ] || cd "$HOME/$dir" || die "进不去 $dir"
-  if [ "$DRYRUN" = 1 ] || [ -f pnpm-lock.yaml ] || [ -f package.json ]; then
-    step "安装 Node 依赖（首次较慢）" pnpm i
-    [ "${PIPESTATUS[0]}" = 0 ] || warn "pnpm i 有报错，可稍后进目录重跑"
+  if [ "$DRYRUN" != 1 ]; then cd "$HOME/$dir" || die "进不去 ~/$dir"; fi
+  if [ "$DRYRUN" = 1 ] || [ -f package.json ]; then
+    say "安装 Node 依赖（首次较慢，可用 Ctrl+C 中止后重跑）"
+    pnpm_install "$HOME/$dir" || warn "依赖安装有报错，可进目录手动 pnpm i 再试"
   fi
-  if [ -f app.ts ] || [ -f tsconfig.json ]; then
-    write_start "$dir" "pnpm start"
-  else
-    write_start "$dir" "node app"
+  if [ "$DRYRUN" = 1 ]; then
+    entry="app"
+  elif [ -f tsconfig.json ]; then
+    entry=""
+  elif [ -f app.js ]; then entry="app"
+  elif [ -f app.ts ]; then entry="app.ts"
+  elif [ -f index.js ]; then entry="index"
+  elif [ -f bot.js ]; then entry="bot"
+  else entry=""
   fi
-  ok "启动脚本：~/$dir/start.sh"
+  case "$name" in
+    TRSS-Yunzai|Miao-Yunzai|Yunzai-Bot|Adachi-BOT) ensure_redis; rs=redis ;;
+    *) rs="" ;;
+  esac
+  if [ -n "$entry" ]; then startcmd="node $entry"; else startcmd="pnpm start"; fi
+  write_start "$dir" "$startcmd" "$rs"
+  ok "启动脚本：~/$dir/start.sh（实际执行：$startcmd）"
 }
 
 inst_py(){
   local name="$1" dir="$2" repos="$3"
   need git git; need python python
-  clone_repo "$dir" "$repos"
-  [ "$DRYRUN" = 1 ] || cd "$HOME/$dir" || die "进不去 $dir"
-  step "创建虚拟环境" python -m venv .venv
-  if [ "$DRYRUN" = 1 ] || [ -f requirements.txt ]; then
-    step "安装 Python 依赖（可能很慢）" .venv/bin/pip install -r requirements.txt
-  else
-    step "安装 Python 依赖" .venv/bin/pip install -e .
+  if [ "$DRYRUN" != 1 ]; then
+    [ "$OS" = debian ] && { pkg_install venv >>"$LOG" 2>&1 || warn "python3-venv 装不上，venv 创建可能失败"; }
+    [ "$OS" = alpine ] && { pkg_install "python3-dev" >>"$LOG" 2>&1; pkg_install build >>"$LOG" 2>&1; }
   fi
-  if [ -f bot.py ]; then
+  clone_repo "$dir" "$repos"
+  if [ "$DRYRUN" != 1 ]; then
+    cd "$HOME/$dir" || die "进不去 ~/$dir"
+    python -m venv .venv 2>&1 | tee -a "$LOG" || die "虚拟环境创建失败（Debian 系先装 python3-venv）"
+    .venv/bin/pip install -U pip -q >>"$LOG" 2>&1 || true
+  fi
+  if [ -f "$HOME/$dir/requirements.txt" ]; then
+    py_pip "$HOME/$dir" -r requirements.txt || warn "Python 依赖有报错，可手动重试"
+  elif [ -f "$HOME/$dir/pyproject.toml" ]; then
+    py_pip "$HOME/$dir" -e . || warn "Python 依赖有报错"
+  fi
+  if [ -f "$HOME/$dir/bot.py" ]; then
     write_start "$dir" '.venv/bin/python bot.py'
   else
     write_start "$dir" '.venv/bin/python -m zhenxun'
   fi
-  warn "Zhenxun 还需 PostgreSQL：pkg install postgresql 并建库；否则启动会失败"
 }
 
 inst_go(){
   local name="$1" dir="$2" repos="$3"
-  need git git; need go golang
+  need git git; need go go
   clone_repo "$dir" "$repos"
-  [ "$DRYRUN" = 1 ] || cd "$HOME/$dir" || die "进不去 $dir"
-  step "拉取 Go 依赖" go mod download
+  if [ "$DRYRUN" != 1 ]; then cd "$HOME/$dir" || die "进不去 ~/$dir"; fi
+  if ! step "拉取 Go 依赖" go mod download; then
+    warn "直连 GOPROXY 失败，切 goproxy.cn 重试"
+    step "拉取 Go 依赖（镜像）" env GOPROXY=https://goproxy.cn,direct go mod download \
+      || warn "Go 依赖仍失败，手动设 GOPROXY 后重试"
+  fi
   write_start "$dir" 'go run .'
-  warn "ZeroBot 是框架，仓库里没有 main.go，需自己写入口后才能 go run"
+  [ -f "$HOME/$dir/main.go" ] || warn "ZeroBot 是框架，没有 main.go，要先自己写入口才能 go run ."
+}
+
+inst_gobuild(){
+  local name="$1" dir="$2" repos="$3"
+  need git git; need go go
+  clone_repo "$dir" "$repos"
+  if [ "$DRYRUN" != 1 ]; then cd "$HOME/$dir" || die "进不去 ~/$dir"; fi
+  if ! step "拉取 Go 依赖" go mod tidy; then
+    warn "直连失败，切 goproxy.cn 重试"
+    step "拉取 Go 依赖（镜像）" env GOPROXY=https://goproxy.cn,direct go mod tidy \
+      || die "Go 依赖拉取失败，请设置 GOPROXY 后重试"
+  fi
+  # ZeroBot-Plugin 这类项目要先 go generate 生成插件注册表，否则编译报 no matching files
+  if [ "$DRYRUN" != 1 ] && [ -f main.go ] && grep -q "go:generate" main.go; then
+    step "生成插件注册表（go generate）" go generate main.go \
+      || warn "go generate 有报错，编译可能失败"
+  fi
+  step "编译二进制" go build -o bot . || die "编译失败，看上面的报错"
+  write_start "$dir" "./bot"
+  ok "已编译：~/$dir/bot"
 }
 
 inst_plugin(){
@@ -484,39 +740,58 @@ inst_bin(){
   local name="$1" dir="$2" spec="$3" url ext exe
   url=$(pick_binurl "$spec") || die "$name 没有适配当前平台（$OS / $ARCH）的二进制"
   need curl curl
-  case "$url" in *.zip) need unzip unzip ;; *) need tar tar ;; esac
   case "$url" in
-    *.tar.gz) ext="tar.gz" ;;
-    *.zip)    ext="zip" ;;
-    *)        ext="${url##*.}" ;;
+    *.zip)          need unzip unzip ;;
+    *.tar.gz|*.tgz|*.tar.xz) need tar tar ;;
+  esac
+  case "$url" in
+    *.tar.gz|*.tgz) ext="tar.gz" ;;
+    *.tar.xz)       ext="tar.xz" ;;
+    *.zip)          ext="zip" ;;
+    *)              ext="${url##*.}" ;;
   esac
   say "平台 $OSNAME / $ARCH → ${url##*/}"
   if [ "$DRYRUN" = 1 ]; then
-    printf '%s   [模拟] curl -o %s/pkg.%s %s%s\n' "$D" "$HOME/$dir" "$ext" "$url" "$O" >&2
+    printf '%s   [模拟] 下载并解压到 %s，然后生成启动脚本%s\n' "$D" "$HOME/$dir" "$O" >&2
     write_start "$dir" "./$name"
     return 0
   fi
   mkdir -p "$HOME/$dir" || die "建不了目录 $HOME/$dir"
-  step "下载 $name" curl -fL --retry 3 --connect-timeout 15 -o "$HOME/$dir/pkg.$ext" "$url"
-  [ -s "$HOME/$dir/pkg.$ext" ] || die "下载失败：$url"
-  case "$url" in
-    *.zip) step "解压" unzip -o -q "$HOME/$dir/pkg.zip" -d "$HOME/$dir" ;;
-    *)     step "解压" tar -xzf "$HOME/$dir/pkg.tar.gz" -C "$HOME/$dir" ;;
-  esac
-  rm -f "$HOME/$dir/pkg."*
-  exe=$(ls -1 "$HOME/$dir/go-cqhttp" "$HOME/$dir/go-cqhttp.exe" \
-        "$HOME/$dir/Lagrange.OneBot" "$HOME/$dir/Lagrange.OneBot.exe" \
-        "$HOME/$dir"/*/Lagrange.OneBot "$HOME/$dir"/*/Lagrange.OneBot.exe \
-        "$HOME/$dir"/*/go-cqhttp "$HOME/$dir"/*/go-cqhttp.exe 2>/dev/null | head -1)
-  [ -n "$exe" ] && chmod +x "$exe" 2>/dev/null
-  ok "可执行文件：${exe:-未找到，请手动确认}"
-  case "$name" in
-    go-cqhttp)   warn "配置请回到菜单 p 由脚本生成，不要用它的交互式向导" ;;
-    Lagrange*)   warn "Lagrange 依赖 glibc：Termux 下报 not found 属正常，换 go-cqhttp 或上 proot" ;;
-  esac
-  if [ -n "$exe" ]; then
-    write_start "$dir" "./$(basename "$exe")"
+  step "下载 $name" dl "$url" "$HOME/$dir/pkg.$ext" || die "下载失败：$url"
+  if [ "$ext" = "zip" ]; then
+    step "解压" unzip -o -q "$HOME/$dir/pkg.zip" -d "$HOME/$dir" || die "解压失败，重跑一次"
+  else
+    step "解压" tar -xf "$HOME/$dir/pkg.$ext" -C "$HOME/$dir" || die "解压失败，重跑一次"
   fi
+  rm -f "$HOME/$dir/pkg."*
+  exe=$(find "$HOME/$dir" -maxdepth 8 -type f \( -name "go-cqhttp" -o -name "go-cqhttp.exe" \
+        -o -name "Lagrange.OneBot" -o -name "Lagrange.OneBot.exe" \) 2>/dev/null | head -1)
+  [ -n "$exe" ] || die "解压完成但找不到可执行文件，请手动看 ~/$dir"
+  # Lagrange 的包会解到 bin/Release/netX/publish/ 下面，配置也要写在那里，
+  # 所以把可执行文件所在的整层内容挪到目录顶层，避免用户找不到 appsettings.json
+  exedir=$(dirname "$exe")
+  if [ "$exedir" != "$HOME/$dir" ]; then
+    say "整理解压目录（可执行文件在子目录里，已挪到顶层）"
+    top="${exedir#$HOME/$dir/}"; top="${top%%/*}"
+    stage="$BASE/.stage.$$"
+    rm -rf "$stage"; mkdir -p "$stage"
+    if cp -R "$exedir"/. "$stage"/ 2>>"$LOG"; then
+      [ -n "$top" ] && [ "$top" != "$exedir" ] && rm -rf "$HOME/$dir/$top"
+      cp -R "$stage"/. "$HOME/$dir"/ 2>>"$LOG"
+      rm -rf "$stage"
+      exe="$HOME/$dir/$(basename "$exe")"
+      [ -f "$exe" ] || die "整理后找不到可执行文件，请手动看 ~/$dir"
+    else
+      warn "整理失败，可执行文件仍在子目录：$exedir"
+    fi
+  fi
+  chmod +x "$exe" 2>/dev/null
+  ok "可执行文件：$exe"
+  case "$name" in
+    go-cqhttp)   warn "配置文件回菜单按 p 生成，不要用它的交互式向导（会写坏）" ;;
+    Lagrange*)   [ "$OS" = termux ] && warn "Lagrange 依赖 glibc：Termux 下报 not found 属正常，换 go-cqhttp 或进 proot" ;;
+  esac
+  write_start "$dir" "./$(basename "$exe")"
 }
 
 #------------------------------------------------------------
@@ -527,7 +802,13 @@ do_install(){
   id=$(f "$line" 1); name=$(f "$line" 2); kind=$(f "$line" 3)
   dir=$(f "$line" 4); repos=$(f "$line" 5); binurl=$(f "$line" 6); note=$(f "$line" 7)
 
-  pname="待配置"
+  case "$name" in
+    TRSS-Yunzai|Yunzai-Bot|Adachi-BOT|ZeroBot|ZeroBot-Plugin|Zhenxun) pname="需接协议端（装完按 p 配）" ;;
+    Miao-Yunzai)   pname="自带 icqq，可直接登录" ;;
+    LittlePaimon)  pname="插件，挂在已有 Bot 下" ;;
+    go-cqhttp|Lagrange.OneBot) pname="它本身就是协议端" ;;
+    *)             pname="待配置" ;;
+  esac
   ptip="装完会问你要不要立刻接协议端；也可随时在主菜单按 p 进入协议端管理。"
 
   confirm "确认安装 $name" "类型：$kind\n目录：~/$dir\n说明：$note\n协议端：$pname\n\n开始安装？" || return
@@ -537,6 +818,7 @@ do_install(){
     node)   inst_node   "$name" "$dir" "$repos" ;;
     py)     inst_py     "$name" "$dir" "$repos" ;;
     go)     inst_go     "$name" "$dir" "$repos" ;;
+    gobuild) inst_gobuild "$name" "$dir" "$repos" ;;
     plugin) inst_plugin "$name" "$dir" "$repos" ;;
     bin)    inst_bin    "$name" "$dir" "$binurl" ;;
     *)      die "未知类型 $kind" ;;
@@ -584,11 +866,14 @@ cat > "$f" <<'EOF'
 
 第 2 步：启动 Bot
     bash start.sh
- 看到这两行算起来：
-    [HTTP] 监听 0.0.0.0:2536
-    插件加载完成 xx 个
+ （start.sh 会顺手把 redis 拉起来，没有 redis 这步会直接报错退出）
+ 看到这两行算起来了：
+    启动 HTTP 服务器 http://[::]:2536
+    加载监听事件[5个]
  最关键的是这一行，它告诉你协议端该往哪连：
-    连接地址：ws://localhost:2536/[OneBotv11]
+    连接地址：ws://localhost/[GSUIDCore,OPQBot,ComWeChat,OneBotv11]
+ 其中 OneBotv11 就是你手机端常用的那个，完整地址是
+    ws://127.0.0.1:2536/OneBotv11
 
 第 3 步：接 QQ（协议端）
  另开一个终端，回到本脚本菜单按 p 进「协议端管理」：
@@ -737,7 +1022,7 @@ cat > "$f" <<'EOF'
 
 常见问题
  1) 报 tsconfig 相关错误：删掉 node_modules 重装 pnpm i
- 2) 提示 node 版本过低：需要 Node 16 以上，pkg install nodejs 即可
+ 2) 提示 node 版本过低：需要 Node 18 以上，用 {PKGCMD} nodejs 升级（太旧时脚本会自动装官方 LTS）
 EOF
 ;;
 
@@ -749,12 +1034,13 @@ cat > "$f" <<'EOF'
 注意：它必须配 PostgreSQL，纯手机端比较吃资源，能跑但慢。
 
 第 1 步：装 PostgreSQL
-    pkg install -y postgresql
-    mkdir -p $PREFIX/var/lib/postgresql
-    initdb $PREFIX/var/lib/postgresql
-    pg_ctl -D $PREFIX/var/lib/postgresql start
+    {PKGCMD} postgresql
+    mkdir -p {PGDATA}
+    initdb -D {PGDATA}
+    pg_ctl -D {PGDATA} start
     createuser -s zhenxun
     createdb -O zhenxun zhenxun
+ （Windows/MSYS2 没有 postgres 包，请用官方安装包，或改用 MySQL 驱动）
 
 第 2 步：配置 .env
     cd ~/{DIR}
@@ -876,6 +1162,41 @@ cat > "$f" <<'EOF'
 EOF
 ;;
 
+ZeroBot-Plugin)
+cat > "$f" <<'EOF'
+========================================
+ 使用教程（ZeroBot-Plugin 成品 Bot）
+========================================
+它是 ZeroBot 的插件全家桶，自带 main.go，编译完就是一个能跑的 Bot，
+不用自己写入口（跟菜单第 7 项那个纯框架不同）。
+
+第 1 步：确认编译产物
+    cd ~/{DIR}
+    ls -l bot
+ 有 bot 这个可执行文件就说明编译成功了。
+
+第 2 步：先起协议端
+ 菜单按 p → 1) go-cqhttp，脚本会写好配置并让它监听 ws://127.0.0.1:6700
+ （ZeroBot 系默认连 6700，不是 Yunzai 的 2536，别搞混）
+
+第 3 步：启动
+    bash start.sh
+ 看到「已连接 ws://127.0.0.1:6700」即接入成功。
+
+第 4 步：验证
+ 群里发 /ping 或 @机器人 说句话，有回复即通。
+
+第 5 步：配置
+ 首次运行会生成配置文件（在 ~/{DIR}/data 或 config 下），
+ 里面填你的主号 QQ（SuperUsers），否则管理指令不可用。
+
+常见问题
+ 1) 编译报 go 版本过低：{PKGCMD} go 升级到 1.22+
+ 2) 连不上 6700：先启动 go-cqhttp，再看它日志里 ws 端口
+ 3) 想换插件：编辑 ~/{DIR}/main.go 里的 import 列表，重新 bash start.sh
+EOF
+;;
+
 go-cqhttp)
 cat > "$f" <<'EOF'
 ========================================
@@ -988,7 +1309,37 @@ cat > "$f" <<'EOF'
 EOF
 ;;
   esac
-  sed -i "s#{DIR}#$1#g" "$f" 2>/dev/null
+  # 平台相关占位符：每条教程都按当前机器的真实命令生成
+  local pkgcmd=""
+  case "$PKG" in
+    pkg)         pkgcmd="pkg install -y" ;;
+    apt|apt-get) pkgcmd="$SUDO apt install -y" ;;
+    dnf|yum)     pkgcmd="$SUDO $PKG install -y" ;;
+    pacman)      pkgcmd="$SUDO pacman -S --needed" ;;
+    apk)         pkgcmd="$SUDO apk add" ;;
+    zypper)      pkgcmd="$SUDO zypper install -y" ;;
+    brew)        pkgcmd="brew install" ;;
+  esac
+  [ -n "$pkgcmd" ] || pkgcmd="# 这台机器没有包管理器，请手动安装依赖"
+  "${SEDI[@]}" -e "s#{DIR}#$1#g" \
+               -e "s#{PKGCMD}#$pkgcmd#g" \
+               -e "s#{PREFIX}#$HOME#g" \
+               -e "s#{PGDATA}#$HOME/pgdata#g" "$f" 2>/dev/null
+
+  cat >> "$f" <<EOF
+
+----------------------------------------
+ 本机信息（由脚本自动填写）
+----------------------------------------
+ 系统      ：$OSNAME
+ 架构      ：$ARCH
+ 包管理器  ：${pkgcmd#\# }
+ Bot 目录  ：$dir
+ 启动命令  ：cd $dir && bash start.sh
+ 服务化    ：${SERVICE:-本机没有 systemd，可用 tmux / nohup 常驻}
+ 安装器    ：bash ~/.bots/installer.sh（命令 botm）
+ 安装日志  ：$LOG
+EOF
   ok "使用教程：~/$1/使用教程.txt"
 }
 
@@ -1013,6 +1364,10 @@ install_service(){
     return
   fi
   [ -f "$dir/run.sh" ] || { warn "没有 run.sh，先重新安装这个 Bot"; return; }
+  if [ "$(id -u 2>/dev/null)" != "0" ] && [ -z "$SUDO" ]; then
+    warn "当前不是 root 且没有 sudo，写不了 /etc/systemd/system。请用 root 运行，或先装 sudo"
+    return
+  fi
   slug=$(printf '%s' "${dir#$HOME/}" | tr '/' '-' | tr 'A-Z' 'a-z')
   unit="${UNITDIR:-/etc/systemd/system}/bot-$slug.service"
   confirm "安装为系统服务" "写入 $unit\n开机自启 + 崩溃自动重启\n\n继续？" || return
@@ -1030,9 +1385,12 @@ Wants=network-online.target
 Type=simple
 User=$(id -un)
 WorkingDirectory=$dir
-ExecStart=/usr/bin/env bash $dir/run.sh
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$NODE_DIR/bin:$HOME/.local/bin
+ExecStart=/bin/bash -lc "exec bash $dir/run.sh"
 Restart=always
 RestartSec=5
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
@@ -1065,19 +1423,25 @@ bot_menu(){
       0|"") return ;;
       1) [ -f "$dir/start.sh" ] && { cls; bash "$dir/start.sh"; } || warn "没有 start.sh，先重新安装" ;;
       2) if [ -f "$dir/start.sh" ]; then
-           if command -v tmux >/dev/null 2>&1; then
+           if [ "$OS" = msys ] && command -v cygpath >/dev/null 2>&1; then
+             wdir=$(cygpath -w "$dir")
+             printf 'Set sh = CreateObject("WScript.Shell")\r\nsh.CurrentDirectory = "%s"\r\nsh.Run "bash run.sh", 1, False\r\n' "$wdir" > "$dir/后台启动.vbs"
+             cmd //c start "" "$(cygpath -w "$dir/后台启动.vbs")" >/dev/null 2>&1 \
+               && msg "后台启动" "已在新窗口启动（关闭本终端不影响）\n下次可双击 ~/$2/后台启动.vbs" \
+               || { nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 & msg "后台启动" "已后台运行\n输出：$BASE/$2.out"; }
+           elif command -v tmux >/dev/null 2>&1; then
              tmux kill-session -t bot 2>/dev/null
-             tmux new -d -s bot "bash '$dir/start.sh'"
-             msg "后台启动" "已在 tmux 会话 bot 运行\n查看：tmux attach -t bot"
+             tmux new -d -s bot "bash '$dir/run.sh'"
+             msg "后台启动" "已在 tmux 会话 bot 运行\n查看：tmux attach -t bot\n停止：tmux kill-session -t bot"
            else
-             nohup bash "$dir/start.sh" > "$BASE/$2.out" 2>&1 &
-             msg "后台启动" "已后台运行\n输出：$BASE/$2.out"
+             nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 &
+             msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"
            fi
          else warn "没有 start.sh"; fi ;;
       3) if [ -d "$dir/.git" ]; then
            cd "$dir" && step "更新代码" git pull --rebase --autostash
            case "$kind" in
-             node) ensure_pnpm; step "更新依赖" pnpm i ;;
+             node) ensure_node; ensure_pnpm; step "更新依赖" pnpm_install "$dir" ;;
              py)   [ -x .venv/bin/pip ] && step "更新依赖" .venv/bin/pip install -r requirements.txt ;;
              go)   step "更新依赖" go mod download ;;
            esac
@@ -1143,6 +1507,7 @@ yaml_set(){
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] yaml %s: %s → %s%s\n' "$D" "$k" "$(basename "$f")" "$v" "$O" >&2; return 0; }
   awk -v k="$k" -v v="$v" '
     { if (!d && $0 ~ "^[ \t]*"k":") { match($0,/^[ \t]*/); print substr($0,1,RLENGTH) k ": " v; d=1; next } print }
+    END { if (!d) print k ": " v }
   ' "$f" > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f" 2>/dev/null
 }
 
@@ -1486,6 +1851,25 @@ do_check(){
   printf '  python   ：%s\n' "$(python -V 2>&1 || echo 未安装)"
   printf '  磁盘可用 ：%s\n' "$(df -h "$HOME" 2>/dev/null | awk 'NR==2{print $4}')"
   printf '  日志     ：%s\n' "$LOG"
+  printf '\n  关键命令 ：'
+  for c in curl git node npm pnpm python3 go tmux redis-server; do
+    command -v "$c" >/dev/null 2>&1 && printf '%s✔%s%s ' "$G" "$c" "$O" || printf '%s✘%s%s ' "$D" "$c" "$O"
+  done
+  printf '\n'
+  nmaj=$(node_major)
+  if [ -n "$nmaj" ]; then
+    [ "$nmaj" -ge 18 ] 2>/dev/null && printf '  Node 判定：%s满足（v%s）%s\n' "$G" "$nmaj" "$O" \
+      || printf '  Node 判定：%s偏低（v%s，Yunzai 需 ≥18，安装时会自动换官方 LTS）%s\n' "$Y" "$nmaj" "$O"
+  else
+    printf '  Node 判定：%s未安装（装 Bot 时自动装）%s\n' "$Y" "$O"
+  fi
+  case "$OS" in
+    termux) printf '  提示     ：ZeroTermux 建议先给存储权限，否则部分 Bot 读不到文件\n' ;;
+    msys)   printf '  提示     ：请用 MINGW64 终端运行，不要用 cmd / PowerShell\n' ;;
+    macos)  printf '  提示     ：没装 brew 的话先装 Homebrew，否则依赖装不上\n' ;;
+    alpine) printf '  提示     ：Alpine 需先 apk add bash，本脚本依赖 bash 特性\n' ;;
+    *)      [ -z "$SERVICE" ] && printf '  提示     ：没有 systemd，长期运行用 tmux\n' ;;
+  esac
   printf '\n%s  按回车返回%s' "$Y" "$O"; read -r _
 }
 
@@ -1510,15 +1894,22 @@ do_list(){
 do_verify(){
   load_manifest
   printf '\n清单来源：%s\n\n' "$MANIFEST_SRC"
-  local l nm u code
+  local l nm u code b6
   for l in "${BOTS[@]}"; do
-    nm=$(f "$l" 2)
-    u=$(f "$l" 5); [ -z "$u" ] && u=$(f "$l" 6)
-    u=${u%%;*}
+    nm=$(f "$l" 2); b6=$(f "$l" 6)
+    if [ -n "$b6" ]; then
+      u=$(pick_binurl "$b6" 2>/dev/null)
+    else
+      u=$(f "$l" 5); u=${u%%;*}
+    fi
+    case "$u" in
+      http*) ;;
+      *) printf '  %s-%s %-16s 无可用地址\n' "$D" "$O" "$nm"; continue ;;
+    esac
     code=$(curl -sIL -o /dev/null -m 12 -w '%{http_code}' "$u" 2>/dev/null)
     case "$code" in
       200|301|302) printf '  %s✔%s %-16s %s\n' "$G" "$O" "$nm" "$u" ;;
-      *)           printf '  %s’%s %-16s %s\n' "$R" "$O" "$nm" "${code:-无响应} $u" ;;
+      *)           printf '  %s✘%s %-16s %s %s\n' "$R" "$O" "$nm" "${code:-无响应}" "$u" ;;
     esac
   done
   printf '\n'
@@ -1527,20 +1918,39 @@ do_verify(){
 #------------------------------------------------------------
 #  主程序
 #------------------------------------------------------------
+# 被 source 时只载入函数，供自动化测试调用（正常执行不受影响）
+if [ "${BOTM_LIB:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
+
 case "${1:-}" in
   --list|-l) load_manifest; do_list; exit 0 ;;
   --verify|--checkurl) do_verify; exit 0 ;;
   --self-update)
     persist_self
-    url="https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
-    printf '从 %s 获取新版…\n' "$url"
-    if curl -fsSL --connect-timeout 8 --max-time 30 -o "$BASE/installer.new" "$url" \
-       && [ -s "$BASE/installer.new" ] && bash -n "$BASE/installer.new" 2>/dev/null; then
-      mv -f "$BASE/installer.new" "$SELFCOPY"; chmod +x "$SELFCOPY"
-      printf '已更新到 %s，重新运行 botm 生效\n' "$SELFCOPY"
-    else
-      printf '拉取失败或校验不通过，保持当前版本\n'
-    fi
+    TS=$(date +%s)
+    SELF_URLS=(
+      "https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh?t=$TS"
+      "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
+      "https://ghproxy.net/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
+    )
+    okflag=0
+    for url in "${SELF_URLS[@]}"; do
+      printf '尝试：%s\n' "${url%%\?*}"
+      if curl -fsSL --connect-timeout 8 --max-time 40 -o "$BASE/installer.new" "$url" 2>/dev/null \
+         && [ -s "$BASE/installer.new" ] && bash -n "$BASE/installer.new" 2>/dev/null; then
+        NEWV=$(grep -m1 '^VERSION=' "$BASE/installer.new" | cut -d'"' -f2)
+        mkdir -p "$(dirname "$SELFCOPY")"
+        cp -f "$BASE/installer.new" "$SELFCOPY" && chmod +x "$SELFCOPY"
+        # 脚本本体也一起更新（用文件方式运行时才有意义）
+        if [ -f "$SELF" ] && [ "$SELF" != "$SELFCOPY" ] && [ "$PERSIST_SKIP" = 0 ]; then
+          cp -f "$BASE/installer.new" "$SELF" 2>/dev/null && chmod +x "$SELF" 2>/dev/null
+        fi
+        rm -f "$BASE/installer.new"
+        printf '已更新：%s → %s（%s）\n' "$VERSION" "${NEWV:-未知版本}" "$SELFCOPY"
+        okflag=1
+        break
+      fi
+    done
+    [ "$okflag" = 1 ] || printf '拉取失败或校验不通过，保持当前版本（%s）\n' "$VERSION"
     exit 0 ;;
   --update|-u) load_manifest; printf '清单已更新：%s（%s 项）\n' "$MANIFEST_SRC" "${#BOTS[@]}"; exit 0 ;;
   --check|-c) do_check; exit 0 ;;
@@ -1586,6 +1996,7 @@ while true; do
     items+=("$id" "$nm$mark")
   done
   items+=("p" "协议端管理（接 QQ / 多平台）")
+  items+=("l" "查看 Bot 清单（含地址与类型）")
   items+=("u" "刷新 Bot 清单")
   items+=("c" "环境自检")
   items+=("0" "退出")
@@ -1598,6 +2009,7 @@ while true; do
     u|U) load_manifest; msg "清单" "来源：$MANIFEST_SRC\n条目：${#BOTS[@]} 个"; continue ;;
     p|P) proto_menu; continue ;;
     c|C) do_check; continue ;;
+    l|L) cls; do_list; msg "清单" "来源：$MANIFEST_SRC\n\n远端清单改了不用更新脚本，重启脚本就会拉到新地址"; continue ;;
   esac
 
   hit=""
