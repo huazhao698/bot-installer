@@ -1,133 +1,147 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-一个脚本，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.2.0**（BUILD 20261211e）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
-支持平台：**Android(Termux/ZeroTermux) · Linux(Debian/Ubuntu/CentOS/Fedora/Arch/Alpine/openSUSE) · macOS · Windows(MSYS2) · WSL · Docker**
+支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
 ```
 
-> 国内网络若拉不动 raw，用备用入口：
+> 国内拉不动 raw 时换备用入口（内容相同）：
 > `bash <(curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)`
+
+装完会得到一个命令 **`hzab`**（`botm` 为等价旧名）。此后任意目录输 `hzab` 就回到菜单；已装过的 Bot 带 `[已安装]` 标记，选中即进启停菜单。
 
 ---
 
 ## 一分钟上手
 
-| 平台 | 前置 | 命令 |
+| 平台 | 前置 | 说明 |
 |---|---|---|
-| Android / ZeroTermux | 无 | 同上 |
-| Debian / Ubuntu | `sudo apt install -y curl` | 同上 |
-| CentOS / Fedora | `sudo dnf install -y curl` | 同上 |
-| Arch | `sudo pacman -S --needed curl` | 同上 |
-| Alpine | `apk add bash curl` | 同上 |
-| macOS | 装好 Homebrew | 同上 |
-| Windows | 装 [MSYS2](https://www.msys2.org/)，打开 **MINGW64** 终端 | 同上 |
-| WSL | `sudo apt install -y curl` | 同上 |
-
-装完会得到一个命令 **`hzab`**（`botm` 是等价旧名），以后任意目录输 `hzab` 就回到菜单；
-已经装过的 Bot 会标 `[已安装]`，选编号直接进启停菜单（前台/后台启动、看输出、看教程、装服务、重装、删除）。
-
----
-
-## 内置 Bot（10 个）
-
-| # | 名称 | 类型 | 说明 |
-|---|---|---|---|
-| 1 | TRSS-Yunzai | Node | 官方维护，插件生态最好 |
-| 2 | Miao-Yunzai | Node | 喵版，自带 icqq 可直接登录 |
-| 3 | Yunzai-Bot | Node | 初代版本 |
-| 4 | Adachi-BOT | Node/TS | TypeScript，启动略慢 |
-| 5 | Zhenxun | Python | 需 PostgreSQL，较重 |
-| 6 | LittlePaimon | 插件 | 挂在已有 Bot 下 |
-| 7 | ZeroBot | Go | 框架，需自写 main.go |
-| 8 | go-cqhttp | 二进制 | QQ 协议端，全平台静态二进制 |
-| 9 | Lagrange.OneBot | 二进制 | QQ 协议端，.NET 自包含 |
-| 10 | ZeroBot-Plugin | Go 成品 | 自带 main.go，编译完直接跑 |
-
-清单不写死在脚本里：每次启动从仓库 `bots.conf` 实时拉取，作者更新地址你这边自动跟上。
+| Android / ZeroTermux | 无 | 建议先给存储权限，部分 Bot 要读写文件 |
+| Debian / Ubuntu | `sudo apt install -y curl` | 无 sudo 时脚本会报缺失依赖 |
+| CentOS / Fedora / RHEL | `sudo dnf install -y curl` | 自动 `dnf` → `yum` 回退 |
+| Arch / Manjaro | `sudo pacman -S --needed curl` | — |
+| Alpine | `apk add bash curl` | 脚本依赖 bash 特性 |
+| openSUSE | `sudo zypper install -y curl` | — |
+| macOS | 先装 Homebrew | 未装 brew 时依赖装不上 |
+| Windows | 装 [MSYS2](https://www.msys2.org/)，必须用 **MINGW64** 终端 | 不要用 cmd / PowerShell |
+| WSL | `sudo apt install -y curl` | 与 Debian 同一套流程 |
+| Docker | 镜像内有 `bash curl git` | 在容器内直接跑，无需额外适配 |
 
 ---
 
-## 它会替你做的事
+## 三种用法
 
-- **自动装依赖**：git / node / pnpm / python / go / redis / unzip，按平台映射包名
-- **Node 版本兜底**：系统源只给 Node 10/12 时（CentOS 7、Debian 11），自动装官方 LTS 到 `~/.local/node`
-- **redis 自启**：Yunzai 系没 redis 会直接退出，脚本负责装好并拉起，启动脚本里也带守卫
-- **镜像回退**：npm 失败自动切 npmmirror，pip 失败切清华源，GitHub 失败走 ghproxy
-- **按平台挑二进制**：go-cqhttp 9 种资产、Lagrange 6 种，绝不乱装别的架构
-- **生成启动脚本**：`run.sh`（给服务用）+ `start.sh`（给人用）
-- **生成教程**：每个 Bot 目录里都有《使用教程.txt》，命令按你当前系统生成
-- **服务器常驻**：Linux 上可一键装成 systemd 服务（开机自启 + 崩溃重启）
-- **协议端接入**：go-cqhttp / Lagrange 配置直接写好，Milky / Satori 注入 Bot 侧配置
+**1. 菜单交互（推荐给手机）**
 
----
-
-## 菜单
+```bash
+hzab
+```
 
 ```
-1~10  选择 Bot（已装的会标 [已安装]，再选进入管理）
-p     协议端管理：go-cqhttp / Lagrange / Milky / Satori / 链路自检
+1~10  选 Bot（已装标 [已安装]，选中直接进启停菜单）
+p     协议端管理：go-cqhttp / Lagrange / NapCat / Milky / Satori / 微信 / stdin 调试 + 链路自检
 l     查看清单（类型、目录、说明）
 u     刷新清单
 c     环境自检（系统、包管理、服务、Node 版本、关键命令）
 0     退出
 ```
 
-Bot 管理菜单：前台启动 / 后台启动 / 更新代码与依赖 / 看输出 / 协议端 / 看启动脚本 / 看教程 / 装成系统服务 / 删除。
+Bot 启停菜单：`1` 前台启动 · `2` 后台启动 · `3` 更新代码与依赖 · `4` 看运行输出 · `5` 协议端 · `6` 看启动脚本 · `7` 看教程 · `8` 装成 systemd 服务 · `9` 重新安装 · `d` 删除。
 
----
-
-## 命令行参数
+**2. 一条命令直接装（全自动确认）**
 
 ```bash
-hzab                             # 菜单（= bash bot-install.sh）
-bash bot-install.sh              # 菜单
-bash bot-install.sh --install 8 --qq 123456789
-                                 # 一条命令直接装（自动确认，go-cqhttp 会顺带写好配置）
-bash bot-install.sh --list       # 清单
-bash bot-install.sh --check      # 环境自检
-bash bot-install.sh --verify     # 检查清单里所有地址是否还活着
-bash bot-install.sh --update     # 刷新清单
-bash bot-install.sh --self-update# 更新脚本自身
-DRYRUN=1 bash bot-install.sh     # 只打印将执行什么，不真装
-BOTM_MANIFEST=/path/bots.conf    # 用本地清单
+hzab --install 8 --qq 123456789          # 装 go-cqhttp，并顺带写好反向 WS 配置
+hzab --install TRSS-Yunzai               # 也可以用名字
+hzab --install 10 --qq 123456789         # 装 ZeroBot-Plugin（会 go generate + 编译）
 ```
 
-`--install` 也接受名字：`--install TRSS-Yunzai`、`--install ZeroBot-Plugin`。
+`--qq` 只对协议端类（go-cqhttp / Lagrange）生效，直接写进配置；`--password` 可选，留空就扫码登录。
+
+**3. 命令行参数**
+
+```bash
+bash bot-install.sh --list         # 查看支持的 Bot
+bash bot-install.sh --check        # 环境自检
+bash bot-install.sh --verify       # 逐个探测清单里的下载地址是否还活着
+bash bot-install.sh --update       # 只刷新清单
+bash bot-install.sh --self-update  # 更新脚本自身（三源 + 语法校验，不降级）
+bash bot-install.sh --version
+bash bot-install.sh --help
+```
 
 ---
 
-## 协议端关系（重要）
+## 内置 Bot（10 个）
 
-TRSS-Yunzai v3 之后**没有 `#登录` 了**，QQ 登录交给协议端：
+| # | 名称 | 类型 | 装完怎么用 | 说明 |
+|---|---|---|---|---|
+| 1 | TRSS-Yunzai | Node | 启动后由协议端反向连 2536 | 官方维护，插件生态最好，手机首选 |
+| 2 | Miao-Yunzai | Node | 自带 icqq，聊天里 `#登录` | 喵版 Yunzai，中文文档完整 |
+| 3 | Yunzai-Bot | Node | 改 config.yaml 后启动扫码 | 初代版本，更新较少 |
+| 4 | Adachi-BOT | Node/TS | `pnpm start`，需 ts-node | TypeScript，安装较重 |
+| 5 | Zhenxun | Python | 需先建 PostgreSQL | 功能全，但很吃资源 |
+| 6 | LittlePaimon | 插件 | 放进目标 Bot 的 plugins/ | 原神插件，不能单独启动 |
+| 7 | ZeroBot | Go 框架 | 自写 main.go 再编译 | 只有框架，无成品入口 |
+| 8 | go-cqhttp | 二进制 | 菜单 p 写配置后扫码 | QQ 协议端，静态二进制，手机可直接跑 |
+| 9 | Lagrange.OneBot | 二进制 | 需 proot（glibc） | QQ 协议端，.NET 自包含 |
+| 10 | ZeroBot-Plugin | Go 成品 | 编译完 `./bot` 直接跑 | 自带 main.go，开箱即用 |
 
-- TRSS-Yunzai 自己是 **WebSocket 服务端**，监听 `2536`
-- 启动日志会打印：`连接地址：ws://localhost/[GSUIDCore,OPQBot,ComWeChat,OneBotv11]`
-- 所以协议端要**反向连接**到 `ws://127.0.0.1:2536/OneBotv11`
-- 不是让 Bot 去连 6700（那是 ZeroBot 的默认端口）
-
-手机端能用的协议端只有 **go-cqhttp**；Lagrange 依赖 glibc，Termux 里要进 proot；NapCat 需要 Linux QQ，手机上装不了。
+清单不写死在脚本里：**每次启动从仓库 `bots.conf` 实时拉取**，作者更新下载地址，你这边自动跟上。
 
 ---
 
-## 常见问题
+## 协议端（接 QQ / 多平台）
 
-**Q：跑起来卡住 / 很慢？**
-首次要联网装 node、redis、拉依赖，慢是正常的。脚本会把每一步打到屏幕并写进 `~/.bots/install.log`。
+| 菜单项 | 协议端 | 手机端可行性 | 脚本会做什么 |
+|---|---|---|---|
+| 1 | go-cqhttp | 原生可用 | 写 `config.yml`，反向连 `ws://127.0.0.1:2536/OneBotv11` |
+| 2 | Lagrange.OneBot | 需 proot | 写 `appsettings.json`，同样反向连 2536 |
+| 3 | NapCat | 装不了（要 Linux QQ） | 给替代路线：电脑/服务器跑，手机连它的 IP |
+| 4 | Milky | 只配 Bot 侧 | 开 `enable`、写 host/port（默认 3000） |
+| 5 | Satori | 只配 Bot 侧 | 开 `enable`、写 5140 的 HTTP/WS 端点 |
+| 6 | ComWeChat 微信 | 手机不支持 | 说明为何不行 + 可行的中转方案 |
+| 7 | stdin 调试 | 零配置 | 终端里直接跟 Bot 说话，用来排除 Bot 自身问题 |
+| 8 | 链路自检 | — | 探 Bot 端口、看 go-cqhttp 是否在跑、列出已写配置 |
 
-**Q：Yunzai 启动报 Redis 连接错误？**
-没装 redis。脚本安装时会自动处理；手动补：`pkg install redis`（Termux）或 `sudo apt install redis-server`，再 `redis-server --daemonize yes`。
+**端口关系（最容易搞混的一点）**
 
-**Q：Termux 里 pnpm 报"无效的软件包架构"？**
-不要用 `pacman -S pnpm`。Arch 源里的 pnpm 只有 x86_64。脚本统一用 `npm i -g pnpm`。
+- TRSS-Yunzai v3 起自己是 **WebSocket 服务端**，监听 `2536`，启动日志会打印
+  `连接地址：ws://localhost/[GSUIDCore,OPQBot,ComWeChat,OneBotv11]`
+- 所以协议端要**反向连** `ws://127.0.0.1:2536/OneBotv11`
+- `6700` 是 ZeroBot 系的老默认端口，两者别混
+- v3 之后**没有 `#登录` 了**，QQ 登录完全交给协议端
 
-**Q：Windows 下用哪个终端？**
-必须是 MSYS2 的 **MINGW64**，不要用 cmd / PowerShell。
+---
 
-**Q：脚本会不会哪天就不能用了？**
-脚本本体保存在 `~/.bots/installer.sh`，离线也能跑。Bot 地址不写在脚本里，走 `bots.conf`，作者换地址只改清单即可。
+## 每个 Bot 目录里会生成什么
+
+```
+~/TRSS-Yunzai/
+├── run.sh           实际启动命令（服务调用它，Yunzai 系带 redis 守卫）
+├── start.sh         给人用的入口：跑完不关窗口，退出码会显示出来
+└── 使用教程.txt     按你当前系统渲染的分步教程
+```
+
+- `使用教程.txt` 覆盖「确认环境 → 启动 → 接协议端 → 验证 → 装插件 → 常见问题」，命令按平台生成（不会出现 Termux 的 `pkg` 跑到 Ubuntu 上）。
+- 协议端的接入教程另存在 `~/.bots/协议端-xxx-教程.txt`。
+- Windows/MSYS2 后台启动会额外生成 `后台启动.vbs`，双击即在独立窗口常驻。
+
+---
+
+## 脚本替你处理的坑
+
+- **依赖自动装**：git / node / pnpm / python / go / redis / unzip / tar，按平台映射包名（含 Termux、MSYS2 的 `mingw-w64-*`）
+- **Node 版本兜底**：系统源只给 10/12（CentOS 7、Debian 11）时，自动下载官方 LTS 到 `~/.local/node` 并写进启动脚本 PATH
+- **redis 硬依赖**：Yunzai 系没 redis 会 `spawn redis-server ENOENT` 后直接退出；脚本负责装好、拉起，并在 `run.sh` 里留守卫
+- **镜像回退**：pnpm 失败切 `registry.npmmirror.com`，pip 失败切清华源，GitHub 直连失败切 ghproxy
+- **资产按平台挑**：go-cqhttp 9 种、Lagrange 6 种；标签对不上就**明确报错**，绝不乱装别的架构
+- **pnpm 只走 npm**：`npm i -g pnpm`，从不用系统包管理器装（Arch 源里的 pnpm 只有 x86_64，Termux 会报“无效的软件包架构”）
+- **Lagrange 解压整理**：包内嵌 `bin/Release/net9.0/.../publish/`，脚本把可执行文件那层平铺到目录顶层，避免找不到 `appsettings.json`
+- **ZeroBot-Plugin 编译**：有 `//go:generate` 就先 `go generate`，否则会报 `no matching files found`
 
 ---
 
@@ -135,13 +149,70 @@ TRSS-Yunzai v3 之后**没有 `#登录` 了**，QQ 登录交给协议端：
 
 ```
 ~/.bots/
-├── installer.sh     脚本本体（hzab / botm 指向它）
-├── bots.conf        清单缓存
-├── install.log      安装日志
-├── current.conf     最近安装的 Bot
-└── 协议端-xxx-教程.txt
-~/TRSS-Yunzai/  …   各 Bot 目录（含 run.sh / start.sh / 使用教程.txt）
+├── installer.sh        脚本本体（hzab / botm 指向它，删了下载目录也能用）
+├── bots.conf           清单缓存
+├── install.log         安装日志（每一步都在这里）
+├── current.conf        最近安装的 Bot
+└── 协议端-xxx-教程.txt  各协议端接入说明
+
+$PREFIX/bin/hzab        Termux 下的入口命令
+~/.local/bin/hzab       普通用户下的入口命令（自动写 PATH）
+~/TRSS-Yunzai/ …        各 Bot 目录
 ```
+
+---
+
+## 清单机制
+
+`bots.conf` 每行一个 Bot：
+
+```
+id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二进制直链|说明
+```
+
+- 类型：`node` / `py` / `go` / `gobuild` / `plugin` / `bin`
+- 二进制项支持按平台挑：`[linux-arm64]地址;[win-amd64]地址;…`
+- 三源拉取：raw → jsDelivr → ghproxy，全失败退本地缓存，再退脚本内置默认
+- 想自己维护清单：`BOTM_MANIFEST=/path/to/bots.conf hzab`
+- 新增 Bot 加一行即可；下架就在行首加 `#` 注释，不用删
+
+---
+
+## 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `DRYRUN=1` | 只打印将执行的命令，不真装（跨平台自检用） |
+| `BOTM_MANIFEST=` | 指定本地清单文件 |
+| `BOTM_SERVICE=` | 强制服务类型，如 `BOTM_SERVICE=systemd` |
+| `UNITDIR=` | 覆盖 systemd 单元目录（默认 `/etc/systemd/system`） |
+| `BOTM_QQ=` / `BOTM_PROTOPASS=` | 非交互传协议端账号密码 |
+| `BOTM_UNAME` / `BOTM_ARCH` / `BOTM_OSR` / `BOTM_WSL` | 伪造平台，仅用于自动化测试 |
+
+---
+
+## 常见问题
+
+**Q：装完敲 `hzab` 提示 command not found？**
+命令目录（`~/.local/bin` 或 `$PREFIX/bin`）不在 PATH。脚本会自动往 `~/.bashrc` 追加一行并注释 `# hzab`；重开终端或 `source ~/.bashrc` 即可。临时也能用 `bash ~/.bots/installer.sh`。
+
+**Q：卡住 / 很慢？**
+首次要联网装 node、redis、拉依赖，慢是正常的。屏幕有实时输出，日志在 `~/.bots/install.log`。
+
+**Q：Yunzai 启动报 Redis 连接错误？**
+没装或没起 redis。脚本安装时会处理；手动补：Termux `pkg install redis`、Debian `sudo apt install redis-server`，再 `redis-server --daemonize yes`。
+
+**Q：协议端一直重连？**
+先确认 Bot 已经起来并在监听 2536，再确认协议端配置里是 `ws://127.0.0.1:2536/OneBotv11`，不是 6700。
+
+**Q：Termux 里跑 Lagrange 报 not found？**
+缺 glibc，正常。换 go-cqhttp，或进 proot 容器再跑。
+
+**Q：想重装 / 换版本？**
+启停菜单 `9` 重新安装（重新 clone + 重装依赖），或直接 `hzab --install <编号>`。
+
+**Q：脚本哪天会不会失效？**
+本体在 `~/.bots/installer.sh`，离线可用；Bot 地址在 `bots.conf`，作者换地址只改清单，脚本不用重发。仓库和清单都在你自己的 GitHub 账号下。
 
 ---
 
@@ -149,27 +220,30 @@ TRSS-Yunzai v3 之后**没有 `#登录` 了**，QQ 登录交给协议端：
 
 | 文件 | 作用 |
 |---|---|
-| `install.sh` | 引导脚本：下载并校验主脚本后执行 |
-| `bot-install.sh` | 主脚本（全部逻辑） |
-| `bots.conf` | Bot 清单（运行时实时拉取） |
-| `bot-install-termux.sh` | 兼容转发（老链接仍可用） |
-| `hzab`（安装后生成） | 菜单入口命令，落在 `$PREFIX/bin` 或 `~/.local/bin` |
-| `.github/workflows/validate.yml` | push 时校验语法与清单格式 |
+| `install.sh` | 引导脚本：三源下载主脚本 → 校验大小/`VERSION`/语法 → 执行（不用 `curl \| bash`，避免吃 stdin） |
+| `bot-install.sh` | 主脚本，全部逻辑（约 2000 行纯 bash） |
+| `bots.conf` | Bot 清单，运行时实时拉取 |
+| `bot-install-termux.sh` | 兼容转发壳，老链接仍可用 |
+| `.github/workflows/validate.yml` | push 时校验脚本语法与清单格式 |
 
-清单格式：
-
-```
-id|名称|类型|目录|仓库地址(;分隔多源)|二进制直链|说明
-```
-二进制直链支持按平台挑：`[linux-arm64]地址;[win-amd64]地址;…`，标签不匹配会明确报错，不会乱装。
+安装后生成的 `hzab` 不在仓库里，是脚本落地时写入命令目录的转发壳。
 
 ---
 
 ## 已知边界
 
-- Windows 的"后台启动"走 VBS 新窗口，关掉终端不影响；系统服务只有 Linux 有（Windows 用计划任务更合适）
-- macOS 没做 launchd 守护，长期跑建议 `tmux`
-- Zhenxun 需要 PostgreSQL + playwright，手机能跑但很吃资源，脚本只负责装好并提示你建库
-- NapCat / ComWeChat 在手机端确实装不了，菜单里给的是替代路线而不是假安装
+- Windows 只用 MSYS2(MINGW64) 验证过代码路径，后台启动依靠 VBS 新窗口；系统服务仅 Linux 有（Windows 更适合计划任务）
+- macOS 未做 launchd 守护，长期运行建议 `tmux`
+- Zhenxun 需要 PostgreSQL + playwright，手机能装但很重，脚本只负责装好并提示建库
+- NapCat / ComWeChat 在手机端确实不可行，菜单给的是替代路线，不做假安装
+- Docker 是「容器内可直接运行」，本仓库不提供预构建镜像
+
+---
+
+## 版本记录
+
+- **v7.2.0** 入口命令改为 `hzab`（保留 `botm`，不占用 TRSS 的 `tsab`）；已装 Bot 直达启停菜单；启停菜单新增重新安装；命令目录不在 PATH 时自动写入。
+- **v7.1.0** 重写 go-cqhttp / Lagrange 教程，与 2536 实际链路对齐；新增 `--install` 非交互安装。
+- **v7.0.0** 全平台化：Termux / 各 Linux 发行版 / macOS / MSYS2 / WSL；10 个 Bot、9 类协议端接入、systemd 守护、Node LTS 兜底、redis 守卫、镜像回退。
 
 MIT
