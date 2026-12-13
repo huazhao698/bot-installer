@@ -19,10 +19,16 @@ jobs:
           bash -n install.sh
           bash -n bot-install-termux.sh
 
-      - name: shellcheck（warning 级零容忍）
+      - name: shellcheck（钉住 0.11.0，warning 级零容忍）
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck
+          set -e
+          if ! curl -fsSL -o /tmp/sc.tar.xz https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          else
+            tar -xJf /tmp/sc.tar.xz -C /tmp
+            sudo install -m 0755 /tmp/shellcheck-v0.11.0/shellcheck /usr/local/bin/shellcheck
+          fi
+          shellcheck --version | head -2
           shellcheck -S warning bot-install.sh install.sh bot-install-termux.sh
 
       - name: 清单格式检查
@@ -31,7 +37,6 @@ jobs:
           echo "Bot 条数：$n"
           [ "$n" -ge 3 ] || { echo "清单少于 3 条"; exit 1; }
           bad=$(awk -F'|' 'NF && $0 !~ /^#/ && NF < 5 {print; c++} END{exit (c>0)}' bots.conf) || { echo "清单格式错误：$bad"; exit 1; }
-          # 目录字段必须是单层普通名字，防止 rm -rf 打穿 $HOME
           awk -F'|' '$0 !~ /^#/ && NF>=5 {
             d=$4;
             if (d=="" || d ~ /\// || d ~ /\.\./) { print "危险目录名: " $0; bad=1 }
