@@ -13,18 +13,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 下载并校验
+      - name: 下载
         run: |
-          set -e
-          curl -fL --retry 3 -o /tmp/bot-install.sh 'https://aka.doubaocdn.com/s/4FRrfspjp5'
-          echo '69e78353e471976bb095e13594ada853962a349ccf77ddb9c65a3b03e29f6568  /tmp/bot-install.sh' | sha256sum -c -
-          bash -n /tmp/bot-install.sh
-          cp /tmp/bot-install.sh bot-install.sh
-          chmod +x bot-install.sh
+          set -x
+          curl -fL --retry 5 -o /tmp/README.md 'https://aka.doubaocdn.com/s/j5jB8DJuTq' && echo '21ba4cf235e6862242e790d244f71404f69af00e46a6178ee997d6dc6a314230  /tmp/README.md' | sha256sum -c -
+          curl -fL --retry 5 -o /tmp/bots.conf 'https://aka.doubaocdn.com/s/A2RSVwMehx' && echo '6800e5510e920e67019a3e19ff43fe878e4ce4e1a67842154f2734a9620f8561  /tmp/bots.conf' | sha256sum -c -
+          curl -fL --retry 5 -o /tmp/validate.yml 'https://aka.doubaocdn.com/s/2qATuIq7Yw' && echo '03159bf0ba2a2dd6fa341c0dea1a32085562cacec187a8083c7276d2c208c4ab  /tmp/validate.yml' | sha256sum -c -
       - name: 提交
         run: |
+          set -x
+          cp /tmp/README.md README.md
+          cp /tmp/bots.conf bots.conf
+          cp /tmp/validate.yml .github/workflows/validate.yml
           git config user.name 'huazhao698'
           git config user.email 'huazhao698@users.noreply.github.com'
-          git add bot-install.sh
-          git commit -m 'release: v7.3.0 全面评估修复（清单安全校验 / 原子重装 / --uninstall / CI 强化）' || echo '无变更'
-          git push
+          git add README.md bots.conf .github/workflows/validate.yml
+          git commit -m 'docs: v7.3.0 README/清单版本头/CI 强化' || true
+          git push origin HEAD:main
