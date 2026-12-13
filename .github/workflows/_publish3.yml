@@ -1,0 +1,33 @@
+name: publish3
+on:
+  push:
+    paths:
+      - '.github/workflows/_publish3.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 拉取
+        run: |
+          set -e
+          curl -fL --retry 3 --connect-timeout 10 -o /tmp/README.md 'https://aka.doubaocdn.com/s/k7j0TzkFgo'
+          curl -fL --retry 3 --connect-timeout 10 -o /tmp/bots.conf 'https://aka.doubaocdn.com/s/sJj9IcOxTH'
+          curl -fL --retry 3 --connect-timeout 10 -o /tmp/validate.yml 'https://aka.doubaocdn.com/s/VOWIyuwhVs'
+          echo '21ba4cf235e6862242e790d244f71404f69af00e46a6178ee997d6dc6a314230  /tmp/README.md' | sha256sum -c -
+          echo '6800e5510e920e67019a3e19ff43fe878e4ce4e1a67842154f2734a9620f8561  /tmp/bots.conf' | sha256sum -c -
+          echo '03159bf0ba2a2dd6fa341c0dea1a32085562cacec187a8083c7276d2c208c4ab  /tmp/validate.yml' | sha256sum -c -
+      - name: 提交
+        run: |
+          cp /tmp/README.md README.md
+          cp /tmp/bots.conf bots.conf
+          cp /tmp/validate.yml .github/workflows/validate.yml
+          git config user.name 'huazhao698'
+          git config user.email 'huazhao698@users.noreply.github.com'
+          git add README.md bots.conf .github/workflows/validate.yml
+          git commit -m 'docs: v7.3.0 README / 清单版本头 / CI 强化'
+          git push
