@@ -1,27 +1,28 @@
 #!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v7.2  ·  全平台
+#  Bot 安装管理器  v7.3  ·  全平台
 #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
 #  Bot 清单从 GitHub 实时拉取：huazhao698/bot-installer
 #  用法：
 #    hzab                              进入菜单（等同 bash bot-install.sh）
-#    tsab  /  botm                     装好后直接进菜单（同一条命令）
+#    botm                              兼容别名（同一条命令）
 #    bash bot-install.sh --install 8 --qq 123456
 #                                      一条命令直接装（自动确认）
 #    bash bot-install.sh --list        查看清单
 #    bash bot-install.sh --check       环境自检
-#    bash bot-install.sh --verify      检查清单地址是否可用
+#    bash bot-install.sh --verify      检查清单里每个下载地址是否可用
 #    bash bot-install.sh --update      刷新清单
+#    bash bot-install.sh --uninstall 8 删除某个 Bot 的目录
 #    bash bot-install.sh --self-update 更新脚本自身
 #    DRYRUN=1 bash bot-install.sh      只打印将执行的命令
 #  菜单里 p = 协议端管理：装 go-cqhttp / 配 Milky、Satori / 链路自检
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.2.0"
-BUILD="20261211e"
+VERSION="7.3.0"
+BUILD="20261213a"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -39,6 +40,16 @@ export PATH="$HOME/.local/bin:$PATH"
 R=$'\033[1;31m'; G=$'\033[1;32m'; Y=$'\033[1;33m'; C=$'\033[1;36m'; D=$'\033[2m'; O=$'\033[0m'
 
 mkdir -p "$BASE"
+
+# 日志超过 5000 行就砍到最近 2000 行，避免长期使用后无限膨胀
+trim_log(){
+  [ -f "$LOG" ] || return 0
+  local n
+  n=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+  [ "${n:-0}" -gt 5000 ] 2>/dev/null || return 0
+  tail -n 2000 "$LOG" > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG" 2>/dev/null
+}
+trim_log
 
 #------------------------------------------------------------
 #  自我固化：把脚本本体存一份到 ~/.bots/installer.sh
@@ -83,13 +94,14 @@ detect_env(){
         OS="msys"; PKG="pacman"; OSNAME="Windows / MSYS2"
         ;;
       Linux)
+        # shellcheck disable=SC1090  # 测试钩子会替换该路径，正常运行时固定读 /etc/os-release
         id=$(. "${BOTM_OSR:-/etc/os-release}" 2>/dev/null && echo "${ID:-} ${ID_LIKE:-}")
         case "$id" in
           *debian*|*ubuntu*|*kali*|*raspbian*|*deepin*) OS="debian" ;;
           *fedora*|*rhel*|*centos*|*rocky*|*alma*)      OS="redhat" ;;
           *arch*|*manjaro*|*endeavour*)                 OS="arch" ;;
           *alpine*)                                     OS="alpine" ;;
-          *suse*|*opensuse*)                            OS="suse" ;;
+          *opensuse*|*suse*|*sles*)                       OS="suse" ;;
           *)                                            OS="linux"  ;;
         esac
         case "$OS" in
@@ -204,11 +216,13 @@ pkgname(){   # 通用名 → 本平台包名
 pkg_update(){
   case "$PKG" in
     pkg)         pkg update -y ;;
-    apt|apt-get) $SUDO apt-get update -y ;;
+    # 加超时：网络/镜像不通时 apt 会卡很久，强制 IPv4 也能躲开典型的 IPv6 挂起
+    apt|apt-get) $SUDO apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=20 \
+                   -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update -y ;;
     apk)         $SUDO apk update ;;
     pacman)      $SUDO pacman -Sy --noconfirm ;;
-    dnf)         $SUDO dnf makecache -y ;;
-    yum)         $SUDO yum makecache -y ;;
+    dnf)         $SUDO dnf --setopt=timeout=20 --setopt=retries=1 makecache -y ;;
+    yum)         $SUDO yum --setopt=timeout=20 --setopt=retries=1 makecache -y ;;
     zypper)      $SUDO zypper --non-interactive refresh ;;
     brew)        brew update ;;
     *)           return 1 ;;
@@ -228,8 +242,10 @@ pkg_install(){
     pkg)     pkg install -y "${names[@]}" ;;
     pacman)  $SUDO pacman -S --noconfirm --needed "${names[@]}" ;;
     apk)     $SUDO apk add "${names[@]}" ;;
-    apt|apt-get) $SUDO env DEBIAN_FRONTEND=noninteractive $PKG install -y "${names[@]}" ;;
-    dnf|yum|zypper) $SUDO $PKG install -y "${names[@]}" ;;
+    apt|apt-get) $SUDO env DEBIAN_FRONTEND=noninteractive $PKG -o Acquire::ForceIPv4=true \
+                   -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y "${names[@]}" ;;
+    dnf|yum)     $SUDO $PKG --setopt=timeout=20 --setopt=retries=1 install -y "${names[@]}" ;;
+    zypper)      $SUDO $PKG install -y "${names[@]}" ;;
     brew)    brew install "${names[@]}" ;;
     *)       return 2 ;;
   esac
@@ -371,17 +387,30 @@ MANIFEST_SRC=""
 BOTS=()
 
 parse_manifest(){
-  local f="$1" line id n=0 out=()
+  local f="$1" line id nm kd dr n=0 bad=0 out=()
   [ -s "$f" ] || return 1
-  grep -q "TRSS-Yunzai" "$f" 2>/dev/null || return 1
+  # 说明：代理返回的 HTML 错误页靠下面"至少 1 条结构合法的行"来排除，
+  # 不按内容关键字过滤（否则备注里带 <html> 的正常清单会被误杀）
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
-    id="${line%%|*}"
-    case "$id" in ''|*[!0-9]*) continue ;; esac
-    case "$line" in *\|*\|*\|*\|*) ;; *) continue ;; esac
+    id="${line%%|*}"; id="${id%$'\r'}"
+    case "$id" in ''|*[!0-9]*) bad=$((bad+1)); continue ;; esac
+    case "$line" in *\|*\|*\|*\|*) ;; *) bad=$((bad+1)); continue ;; esac
+    nm=$(printf '%s' "$line" | cut -d'|' -f2)
+    kd=$(printf '%s' "$line" | cut -d'|' -f3)
+    dr=$(printf '%s' "$line" | cut -d'|' -f4)
+    [ -n "$nm" ] || { bad=$((bad+1)); continue; }
+    case "$kd" in
+      node|py|go|gobuild|plugin|bin) ;;
+      *) bad=$((bad+1)); continue ;;
+    esac
+    # 目录名不合规：整条丢弃，绝不带进安装流程
+    if [ "$kd" != plugin ] || [ -n "$dr" ]; then
+      safe_dir "$dr" || { warn "清单条目目录名不安全，已跳过：$nm [$dr]"; bad=$((bad+1)); continue; }
+    fi
     out+=("$line"); n=$((n+1))
   done < "$f"
-  [ "$n" -ge 3 ] || return 1
+  [ "$n" -ge 1 ] || return 1
   BOTS=("${out[@]}")
   return 0
 }
@@ -418,6 +447,32 @@ load_manifest(){
 f(){ printf '%s' "$1" | cut -d'|' -f"$2"; }
 
 #------------------------------------------------------------
+#  清单字段安全校验：目录名只允许单层普通名字
+#  没有这层校验，一条坏清单（目录为空）就能让 rm -rf 打到 $HOME
+#------------------------------------------------------------
+safe_dir(){
+  case "$1" in
+    ''|.|..) return 1 ;;
+    */*|*\\*|*..*) return 1 ;;
+  esac
+  case "$1" in
+    -*|*' '*) return 1 ;;
+  esac
+  return 0
+}
+
+# 只删 $HOME 下、名字合法的目录；不合规直接拒绝
+rm_bot_dir(){
+  local d="$1"
+  if ! safe_dir "$d"; then
+    warn "拒绝删除可疑目录：[$d]"
+    return 1
+  fi
+  rm -rf "${HOME:?}/$d"
+}
+
+
+#------------------------------------------------------------
 #  依赖
 #------------------------------------------------------------
 need(){
@@ -446,6 +501,12 @@ ensure_pnpm(){
   command -v pnpm >/dev/null 2>&1 && return 0
   printf '\n%s安装 pnpm（统一用 npm 装，别用系统包管理器装 pnpm）…%s\n' "$Y" "$O" >&2
   [ "$DRYRUN" = 1 ] && return 0
+  # Debian/CentOS 的 nodejs 和 npm 是分开的两个包，只装 node 会没 npm
+  if ! command -v npm >/dev/null 2>&1 && [ -n "$PKG" ]; then
+    lograw "\$ $PKG install npm"
+    pkg_install npm >>"$LOG" 2>&1 || warn "npm 安装失败，尝试 corepack"
+    hash -r
+  fi
   npm i -g pnpm >>"$LOG" 2>&1 \
     || npm i -g --prefix "$HOME/.local" pnpm >>"$LOG" 2>&1 \
     || ( command -v corepack >/dev/null 2>&1 && corepack enable pnpm >>"$LOG" 2>&1 )
@@ -459,18 +520,18 @@ ensure_pnpm(){
 #  网络下载：直连失败自动走镜像
 #------------------------------------------------------------
 dl(){
-  local url="$1" out="$2" alt=""
-  [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 下载 %s%s\n' "$D" "$url" "$O" >&2; return 0; }
-  rm -f "$out"
-  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 -o "$out" "$url" 2>/dev/null && [ -s "$out" ]; then
+  local src="$1" dest="$2" alt=""
+  [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 下载 %s%s\n' "$D" "$src" "$O" >&2; return 0; }
+  rm -f "$dest"
+  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 900 -o "$dest" "$src" 2>/dev/null && [ -s "$dest" ]; then
     return 0
   fi
-  case "$url" in
-    https://github.com/*|https://raw.githubusercontent.com/*) alt="https://ghproxy.net/$url" ;;
+  case "$src" in
+    https://github.com/*|https://raw.githubusercontent.com/*) alt="https://ghproxy.net/$src" ;;
   esac
   if [ -n "$alt" ]; then
     warn "直连失败，走镜像重试"
-    curl -fL --retry 2 --connect-timeout 15 -o "$out" "$alt" 2>/dev/null && [ -s "$out" ] && return 0
+    curl -fL --retry 2 --connect-timeout 15 --max-time 900 -o "$dest" "$alt" 2>/dev/null && [ -s "$dest" ] && return 0
   fi
   return 1
 }
@@ -574,7 +635,11 @@ ensure_redis(){
   redis-server --daemonize yes --port 6379 >>"$LOG" 2>&1 || true
   sleep 1
   if command -v redis-cli >/dev/null 2>&1; then
-    redis-cli ping 2>/dev/null | grep -q PONG && ok "redis 已启动（6379）" || warn "redis 启动失败，见 $LOG"
+    if redis-cli ping 2>/dev/null | grep -q PONG; then
+      ok "redis 已启动（6379）"
+    else
+      warn "redis 启动失败，见 $LOG"
+    fi
   else
     ok "已执行 redis 启动命令"
   fi
@@ -611,18 +676,50 @@ py_pip(){
 #  仓库拉取（多源回退 + 落地校验）
 #------------------------------------------------------------
 clone_repo(){
-  local dir="$HOME/$1" repos="$2" u
+  local name="$1" dest="$HOME/$1" repos="$2" u tmp keep
+  safe_dir "$name" || die "清单里的目录名不安全：[$name]，已中止"
+  [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 克隆到 %s（成功后才替换旧目录）%s\n' "$D" "$dest" "$O" >&2; return 0; }
+  keep="$BASE/.keep.$$"
+  rm -rf "$keep"; mkdir -p "$keep"
+  # 重装时保住用户自己的配置（各项目配置目录约定不同，这里只保常见几种）
+  if [ -d "$dest" ]; then
+    local k
+    for k in config config.yml appsettings.json .env; do
+      [ -e "$dest/$k" ] && cp -R "$dest/$k" "$keep/$k" 2>/dev/null
+    done
+  fi
   local IFS=';'
   for u in $repos; do
     [ -n "$u" ] || continue
-    rm -rf "$dir"
-    step "拉取代码：$u" git clone --depth 1 "$u" "$dir"
-    if [ "$DRYRUN" = 1 ]; then ok "（模拟）跳过落地校验"; return 0; fi
-    if [ -d "$dir" ]; then ok "代码已就位"; return 0; fi
+    tmp="$BASE/.clone.$$"
+    rm -rf "$tmp"
+    step "拉取代码：$u" git clone --depth 1 "$u" "$tmp"
+    if [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
+      rm -rf "$dest.old.$$"
+      [ -d "$dest" ] && mv "$dest" "$dest.old.$$"
+      mv "$tmp" "$dest" || { [ -d "$dest.old.$$" ] && mv "$dest.old.$$" "$dest"; rm -rf "$tmp"; unset IFS; die "替换目录失败，已回滚"; }
+      rm -rf "$dest.old.$$"
+      # 还原配置
+      local k
+      for k in config config.yml appsettings.json .env; do
+        [ -e "$keep/$k" ] || continue
+        if [ -d "$keep/$k" ]; then
+          mkdir -p "$dest/$k"; cp -R "$keep/$k/." "$dest/$k"/ 2>/dev/null
+        else
+          mkdir -p "$(dirname "$dest/$k")"; cp -R "$keep/$k" "$dest/$k" 2>/dev/null
+        fi
+      done
+      rm -rf "$keep"
+      unset IFS
+      ok "代码已就位（旧配置已保留）"
+      return 0
+    fi
+    rm -rf "$tmp"
     warn "该源未落地，换下一个"
   done
   unset IFS
-  die "所有代码源均失败，请检查网络"
+  rm -rf "$keep"
+  die "所有代码源均失败，请检查网络（原有安装未被删除）"
 }
 
 write_start(){
@@ -630,6 +727,7 @@ write_start(){
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 写 start.sh：%s%s\n' "$D" "$cmd" "$O" >&2; return 0; }
   {
     printf '#!/usr/bin/env bash\n'
+    # shellcheck disable=SC2016  # 这段是写进 start.sh 的原文，$0 要保留到目标脚本里再展开
     printf 'cd "$(dirname "$0")" || exit 1\n'
     [ -n "$pre" ] && printf '%s\n' "$pre"
     if [ "$need_redis" = redis ]; then
@@ -786,11 +884,11 @@ inst_bin(){
   exedir=$(dirname "$exe")
   if [ "$exedir" != "$HOME/$dir" ]; then
     say "整理解压目录（可执行文件在子目录里，已挪到顶层）"
-    top="${exedir#$HOME/$dir/}"; top="${top%%/*}"
+    top="${exedir#"$HOME/$dir/"}"; top="${top%%/*}"
     stage="$BASE/.stage.$$"
     rm -rf "$stage"; mkdir -p "$stage"
     if cp -R "$exedir"/. "$stage"/ 2>>"$LOG"; then
-      [ -n "$top" ] && [ "$top" != "$exedir" ] && rm -rf "$HOME/$dir/$top"
+      [ -n "$top" ] && [ "$top" != "$exedir" ] && rm -rf "${HOME:?}/${dir:?}/$top"
       cp -R "$stage"/. "$HOME/$dir"/ 2>>"$LOG"
       rm -rf "$stage"
       exe="$HOME/$dir/$(basename "$exe")"
@@ -812,7 +910,7 @@ inst_bin(){
 #  安装主流程
 #------------------------------------------------------------
 do_install(){
-  local line="$1" id name kind dir repos binurl note proto pname=""
+  local line="$1" id name kind dir repos binurl note pname=""
   id=$(f "$line" 1); name=$(f "$line" 2); kind=$(f "$line" 3)
   dir=$(f "$line" 4); repos=$(f "$line" 5); binurl=$(f "$line" 6); note=$(f "$line" 7)
 
@@ -825,7 +923,9 @@ do_install(){
   esac
   ptip="装完会问你要不要立刻接协议端；也可随时在主菜单按 p 进入协议端管理。"
 
-  confirm "确认安装 $name" "类型：$kind\n目录：~/$dir\n说明：$note\n协议端：$pname\n\n开始安装？" || return
+  local extra=""
+  [ -d "$HOME/$dir" ] && extra="\n注意：目录已存在，重装会重建（config 等常用配置会自动保留）"
+  confirm "确认安装 $name" "类型：$kind\n目录：~/$dir\n说明：$note\n协议端：$pname$extra\n\n开始安装？" || return
 
   say "开始安装 $name"
   case "$kind" in
@@ -845,7 +945,7 @@ do_install(){
     msg "安装完成" "已拉取：$name → ~/$dir\n\n这是插件，请放进目标 Bot 的 plugins 目录"
     return
   fi
-  msg "安装完成" "已安装：$name\n目录：~/$dir\n协议端：$pname\n\n接入方法：\n$ptip\n\n使用教程：~/$dir/使用教程.txt（菜单里选 7 也能看）\n启动：菜单里选它 → 启动，或直接 bash ~/$dir/start.sh\n\n下次要进菜单：直接输 tsab（等同 botm）"
+  msg "安装完成" "已安装：$name\n目录：~/$dir\n协议端：$pname\n\n接入方法：\n$ptip\n\n使用教程：~/$dir/使用教程.txt（菜单里选 7 也能看）\n启动：菜单里选它 → 启动，或直接 bash ~/$dir/start.sh\n\n下次要进菜单：直接输 hzab（等同 botm）"
   if [ "$AUTO" = 1 ]; then
     # 非交互：给了 QQ 号就顺带把协议端配置写好，然后收工
     case "$name" in
@@ -1408,7 +1508,7 @@ install_service(){
     warn "当前不是 root 且没有 sudo，写不了 /etc/systemd/system。请用 root 运行，或先装 sudo"
     return
   fi
-  slug=$(printf '%s' "${dir#$HOME/}" | tr '/' '-' | tr 'A-Z' 'a-z')
+  slug=$(printf '%s' "${dir#"$HOME/"}" | tr '/' '-' | tr '[:upper:]' '[:lower:]')
   unit="${UNITDIR:-/etc/systemd/system}/bot-$slug.service"
   confirm "安装为系统服务" "写入 $unit\n开机自启 + 崩溃自动重启\n\n继续？" || return
   if [ "$DRYRUN" = 1 ]; then
@@ -1426,7 +1526,7 @@ Type=simple
 User=$(id -un)
 WorkingDirectory=$dir
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$NODE_DIR/bin:$HOME/.local/bin
-ExecStart=/bin/bash -lc "exec bash $dir/run.sh"
+ExecStart=/bin/bash -lc "exec bash '$dir/run.sh'"
 Restart=always
 RestartSec=5
 StandardOutput=journal
@@ -1462,7 +1562,11 @@ bot_menu(){
       0 "返回上级") || return
     case "$act" in
       0|"") return ;;
-      1) [ -f "$dir/start.sh" ] && { cls; bash "$dir/start.sh"; } || warn "没有 start.sh，先重新安装" ;;
+      1) if [ -f "$dir/start.sh" ]; then
+           cls; bash "$dir/start.sh"
+         else
+           warn "没有 start.sh，先重新安装"
+         fi ;;
       2) if [ -f "$dir/start.sh" ]; then
            if [ "$OS" = msys ] && command -v cygpath >/dev/null 2>&1; then
              wdir=$(cygpath -w "$dir")
@@ -1505,8 +1609,8 @@ bot_menu(){
            [ "$(f "$r" 4)" = "$2" ] && { rl="$r"; break; }
          done
          if [ -n "$rl" ]; then do_install "$rl"; else warn "清单里找不到 $name，无法重装"; fi ;;
-      d|D) if confirm "删除 $name" "将执行 rm -rf $dir\n不可恢复，确定？"; then
-           rm -rf "$dir"; ok "已删除"; return
+      d|D) if confirm "删除 $name" "将删除目录 $dir\n不可恢复，确定？"; then
+           rm_bot_dir "$2" && ok "已删除"; return
          fi ;;
     esac
   done
@@ -1897,7 +2001,7 @@ do_check(){
   printf '  npm      ：%s\n' "$(npm -v 2>/dev/null || echo 未安装)"
   printf '  pnpm     ：%s\n' "$(pnpm -v 2>/dev/null || echo 未安装)"
   printf '  git      ：%s\n' "$(git --version 2>/dev/null | awk '{print $3}' || echo 未安装)"
-  printf '  python   ：%s\n' "$(python -V 2>&1 || echo 未安装)"
+  printf '  python   ：%s\n' "$(python -V 2>&1 || python3 -V 2>&1 || echo 未安装)"
   printf '  磁盘可用 ：%s\n' "$(df -h "$HOME" 2>/dev/null | awk 'NR==2{print $4}')"
   printf '  日志     ：%s\n' "$LOG"
   printf '\n  关键命令 ：'
@@ -1931,35 +2035,52 @@ do_list(){
   for l in "${BOTS[@]}"; do
     id=$(f "$l" 1); nm=$(f "$l" 2); kd=$(f "$l" 3); dr=$(f "$l" 4); nt=$(f "$l" 7)
     mark=""; [ -d "$HOME/$dr" ] && mark="${G}[已安装]${O}"
-    printf '%s%s%s) %s%s%s   %s(%s / ~%s)%s\n' "$G" "$id" "$O" "$C" "$nm" "$O" "$D" "$kd" "$dr" "$O"
-    printf '     %s%s\n\n' "$nt" ""
-    [ -n "$mark" ] && printf '     %s\n' "$mark"
+    printf '%s%s%s) %s%s%s   %s(%s / ~%s)%s %s\n' "$G" "$id" "$O" "$C" "$nm" "$O" "$D" "$kd" "$dr" "$O" "$mark"
+    printf '     %s\n\n' "$nt"
   done
 }
 
 #------------------------------------------------------------
 #  检查清单里的地址是否还活着
 #------------------------------------------------------------
+# 探测单个地址：先 HEAD，服务器不支持 HEAD 时用 Range GET 再探一次
+probe_url(){
+  local u="$1" code
+  code=$(curl -sIL -o /dev/null -m 12 -w '%{http_code}' "$u" 2>/dev/null)
+  case "$code" in
+    200|204|206|301|302|303|307|308) echo "$code"; return 0 ;;
+  esac
+  code=$(curl -sL -r 0-0 -o /dev/null -m 12 -w '%{http_code}' "$u" 2>/dev/null)
+  echo "${code:-000}"
+}
+
 do_verify(){
   load_manifest
   printf '\n清单来源：%s\n\n' "$MANIFEST_SRC"
-  local l nm u code b6
+  local l nm b6 u code ok_u list
   for l in "${BOTS[@]}"; do
     nm=$(f "$l" 2); b6=$(f "$l" 6)
     if [ -n "$b6" ]; then
-      u=$(pick_binurl "$b6" 2>/dev/null)
+      u=$(pick_binurl "$b6" 2>/dev/null) || u=""
+      list="$u"
     else
-      u=$(f "$l" 5); u=${u%%;*}
+      list=$(f "$l" 5)
     fi
-    case "$u" in
-      http*) ;;
-      *) printf '  %s-%s %-16s 无可用地址\n' "$D" "$O" "$nm"; continue ;;
-    esac
-    code=$(curl -sIL -o /dev/null -m 12 -w '%{http_code}' "$u" 2>/dev/null)
-    case "$code" in
-      200|301|302) printf '  %s✔%s %-16s %s\n' "$G" "$O" "$nm" "$u" ;;
-      *)           printf '  %s✘%s %-16s %s %s\n' "$R" "$O" "$nm" "${code:-无响应}" "$u" ;;
-    esac
+    ok_u=""
+    local IFS=';'
+    for u in $list; do
+      [ -n "$u" ] || continue
+      code=$(probe_url "$u")
+      case "$code" in
+        200|204|206|301|302|303|307|308) ok_u="$u"; break ;;
+      esac
+    done
+    unset IFS
+    if [ -n "$ok_u" ]; then
+      printf '  %s✔%s %-16s %s\n' "$G" "$O" "$nm" "$ok_u"
+    else
+      printf '  %s✘%s %-16s %s\n' "$R" "$O" "$nm" "${list:-无可用地址}"
+    fi
   done
   printf '\n'
 }
@@ -1968,6 +2089,7 @@ do_verify(){
 #  主程序
 #------------------------------------------------------------
 # 被 source 时只载入函数，供自动化测试调用（正常执行不受影响）
+# shellcheck disable=SC2317  # 供测试时 source 载入函数用
 if [ "${BOTM_LIB:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 
 case "${1:-}" in
@@ -2033,6 +2155,24 @@ case "${1:-}" in
     do_install "$hit"
     printf '\n完成。之后敲 hzab 进菜单管理、启动、看教程（botm 等价）。\n'
     exit 0 ;;
+  --uninstall|--remove)
+    shift
+    sel="${1:-}"
+    [ -n "$sel" ] || { printf '用法：bash %s --uninstall <编号|名称>\n' "$(basename "$0")"; exit 2; }
+    load_manifest
+    hit=""
+    for l in "${BOTS[@]}"; do
+      if [ "$(f "$l" 1)" = "$sel" ] || [ "$(f "$l" 2)" = "$sel" ]; then hit="$l"; break; fi
+    done
+    [ -n "$hit" ] || { printf '清单里没有 "%s"，用 --list 看编号\n' "$sel"; exit 2; }
+    nm=$(f "$hit" 2); dr=$(f "$hit" 4)
+    safe_dir "$dr" || { printf '目录名不安全，拒绝删除：[%s]\n' "$dr"; exit 2; }
+    if [ -d "$HOME/$dr" ]; then
+      rm -rf "${HOME:?}/$dr" && printf '已删除：%s（~/%s）\n' "$nm" "$dr"
+    else
+      printf '没有安装：%s（~/%s 不存在）\n' "$nm" "$dr"
+    fi
+    exit 0 ;;
   --check|-c) do_check; exit 0 ;;
   --version|-v) echo "$NAME v$VERSION ($BUILD)"; exit 0 ;;
   --help|-h)
@@ -2044,6 +2184,7 @@ case "${1:-}" in
     printf '  bash %s --verify                检查清单地址是否可用\n' "$(basename "$0")"
     printf '  bash %s --update                刷新清单\n' "$(basename "$0")"
     printf '  bash %s --self-update           更新脚本自身\n' "$(basename "$0")"
+    printf '  bash %s --uninstall 8           删除指定 Bot（含目录）\n' "$(basename "$0")"
     printf '  DRYRUN=1 bash %s                只打印命令，不真的执行\n\n' "$(basename "$0")"
     exit 0 ;;
 esac
@@ -2077,6 +2218,7 @@ else
     fi
   fi
 fi
+trim_log
 load_manifest
 printf '%s  系统：%s · %s · 包管理 %s%s\n' "$D" "$OSNAME" "$ARCH" "${PKG:-无}" "$O"
 printf '%s  清单来源：%s（%s 项）%s\n' "$D" "$MANIFEST_SRC" "${#BOTS[@]}" "$O"
@@ -2114,7 +2256,7 @@ while true; do
 
   nm=$(f "$hit" 2); dr=$(f "$hit" 4); kd=$(f "$hit" 3)
   if [ -d "$HOME/$dr" ]; then
-    # 已装：直接进启停菜单（和 tsab 一样，敲命令→选号→就能启动）
+    # 已装：直接进启停菜单（和 TRSS 的 tsab 一样，敲命令→选号→就能启动）
     bot_menu "$nm" "$dr" "$kd"
   else
     do_install "$hit"
