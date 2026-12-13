@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.2.0**（BUILD 20261211e）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.3.0**（BUILD 20261213a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -69,6 +69,7 @@ bash bot-install.sh --check        # 环境自检
 bash bot-install.sh --verify       # 逐个探测清单里的下载地址是否还活着
 bash bot-install.sh --update       # 只刷新清单
 bash bot-install.sh --self-update  # 更新脚本自身（三源 + 语法校验，不降级）
+bash bot-install.sh --uninstall 8  # 删掉某个 Bot（含目录），支持编号或名称
 bash bot-install.sh --version
 bash bot-install.sh --help
 ```
@@ -142,6 +143,10 @@ bash bot-install.sh --help
 - **pnpm 只走 npm**：`npm i -g pnpm`，从不用系统包管理器装（Arch 源里的 pnpm 只有 x86_64，Termux 会报“无效的软件包架构”）
 - **Lagrange 解压整理**：包内嵌 `bin/Release/net9.0/.../publish/`，脚本把可执行文件那层平铺到目录顶层，避免找不到 `appsettings.json`
 - **ZeroBot-Plugin 编译**：有 `//go:generate` 就先 `go generate`，否则会报 `no matching files found`
+- **重装不毁旧装**：代码先克隆到 `~/.bots/.clone.*`，成功后才替换旧目录；中途断网、源全挂时旧版本原样保留
+- **重装保留配置**：替换前自动存下 `config/`、`config.yml`、`appsettings.json`、`.env`，换完再放回去，省得重新配一遍
+- **清单防呆**：清单里目录名带 `/`、`..` 或为空时整条跳过并提示，绝不会让 `rm -rf` 打到 `$HOME`
+- **日志不会无限长**：`install.log` 超过 5000 行自动缩到最近 2000 行
 
 ---
 
@@ -174,6 +179,8 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 - 二进制项支持按平台挑：`[linux-arm64]地址;[win-amd64]地址;…`
 - 三源拉取：raw → jsDelivr → ghproxy，全失败退本地缓存，再退脚本内置默认
 - 想自己维护清单：`BOTM_MANIFEST=/path/to/bots.conf hzab`
+- 每条记录都会校验：编号必须是数字、类型必须是六种之一、目录必须是单层普通名字；不合格的行跳过并提示，不会中断整份清单
+- 只要还剩一条合法记录就继续用你的清单；一条都不合法（比如代理返回了 HTML 错误页）才回退内置默认
 - 新增 Bot 加一行即可；下架就在行首加 `#` 注释，不用删
 
 ---
@@ -209,7 +216,10 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 缺 glibc，正常。换 go-cqhttp，或进 proot 容器再跑。
 
 **Q：想重装 / 换版本？**
-启停菜单 `9` 重新安装（重新 clone + 重装依赖），或直接 `hzab --install <编号>`。
+启停菜单 `9` 重新安装（重新 clone + 重装依赖），或直接 `hzab --install <编号>`。重装会重建目录，但 `config/`、`appsettings.json`、`.env` 这些会自动保留；拉不到代码时旧目录不动。
+
+**Q：怎么彻底删掉某个 Bot？**
+`hzab --uninstall 8`（编号或名称都行），或启停菜单里按 `d`。只删它自己的目录，不动 `~/.bots` 里的日志和其他 Bot。
 
 **Q：脚本哪天会不会失效？**
 本体在 `~/.bots/installer.sh`，离线可用；Bot 地址在 `bots.conf`，作者换地址只改清单，脚本不用重发。仓库和清单都在你自己的 GitHub 账号下。
@@ -221,7 +231,7 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 | 文件 | 作用 |
 |---|---|
 | `install.sh` | 引导脚本：三源下载主脚本 → 校验大小/`VERSION`/语法 → 执行（不用 `curl \| bash`，避免吃 stdin） |
-| `bot-install.sh` | 主脚本，全部逻辑（约 2000 行纯 bash） |
+| `bot-install.sh` | 主脚本，全部逻辑（约 2200 行纯 bash，`shellcheck -S warning` 零告警） |
 | `bots.conf` | Bot 清单，运行时实时拉取 |
 | `bot-install-termux.sh` | 兼容转发壳，老链接仍可用 |
 | `.github/workflows/validate.yml` | push 时校验脚本语法与清单格式 |
@@ -242,8 +252,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 
 ## 版本记录
 
+- **v7.3.0** 全面体检修复：清单条目安全校验（坏目录名不再可能触发误删）；重装改为「克隆成功才替换」，失败保留旧装；自动保留 config 等配置；新增 `--uninstall`；`--verify` 支持多源逐个探测并兼容不支持 HEAD 的服务器；pnpm 安装前补 npm（Debian 分包问题）；systemd 单元路径含空格也能启动；日志自动滚动；清掉 `tsab` 残留文案，`shellcheck` 告警清零。
 - **v7.2.0** 入口命令改为 `hzab`（保留 `botm`，不占用 TRSS 的 `tsab`）；已装 Bot 直达启停菜单；启停菜单新增重新安装；命令目录不在 PATH 时自动写入。
 - **v7.1.0** 重写 go-cqhttp / Lagrange 教程，与 2536 实际链路对齐；新增 `--install` 非交互安装。
-- **v7.0.0** 全平台化：Termux / 各 Linux 发行版 / macOS / MSYS2 / WSL；10 个 Bot、9 类协议端接入、systemd 守护、Node LTS 兜底、redis 守卫、镜像回退。
+- **v7.0.0** 全平台化：Termux / 各 Linux 发行版 / macOS / MSYS2 / WSL；10 个 Bot、7 类协议端接入（另含链路自检）、systemd 守护、Node LTS 兜底、redis 守卫、镜像回退。
 
 MIT
