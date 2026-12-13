@@ -1,0 +1,30 @@
+name: publish-once
+on:
+  push:
+    paths:
+      - '.github/workflows/_publish.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载并校验
+        run: |
+          set -e
+          curl -fL --retry 3 -o /tmp/bot-install.sh 'https://aka.doubaocdn.com/s/4FRrfspjp5'
+          echo '69e78353e471976bb095e13594ada853962a349ccf77ddb9c65a3b03e29f6568  /tmp/bot-install.sh' | sha256sum -c -
+          bash -n /tmp/bot-install.sh
+          cp /tmp/bot-install.sh bot-install.sh
+          chmod +x bot-install.sh
+      - name: 提交
+        run: |
+          git config user.name 'huazhao698'
+          git config user.email 'huazhao698@users.noreply.github.com'
+          git add bot-install.sh
+          git commit -m 'release: v7.3.0 全面评估修复（清单安全校验 / 原子重装 / --uninstall / CI 强化）' || echo '无变更'
+          git push
