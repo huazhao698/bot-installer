@@ -1,0 +1,4 @@
+x=1
+   leading4
+trailing->   	tab
+y=2
