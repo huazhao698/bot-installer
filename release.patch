@@ -1,0 +1,322 @@
+--- a/bot-install.sh
++++ b/bot-install.sh
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env bash
+ #============================================================
+-#  Bot 安装管理器  v7.3  ·  全平台
++#  Bot 安装管理器  v7.4  ·  全平台
+ #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
+ #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
+ #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
+@@ -21,8 +21,8 @@
+ #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
+ #============================================================
+ NAME="Bot 安装管理器"
+-VERSION="7.3.0"
+-BUILD="20261213a"
++VERSION="7.4.0"
++BUILD="20261216a"
+ SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
+ 
+ BASE="$HOME/.bots"
+@@ -173,7 +173,7 @@
+       esac ;;
+     python)
+       case "$OS" in
+-        termux) echo python ;;
++        termux|arch) echo python ;;
+         macos)  echo python3 ;;
+         msys)   echo "mingw-w64-x86_64-python" ;;
+         *)      echo python3 ;;
+@@ -182,6 +182,8 @@
+       case "$OS" in
+         debian) echo python3-venv ;;
+         redhat) echo python3-devel ;;
++        # Arch：venv 内置于 python 包，只需补 pip；包名 python-pip
++        arch)   echo python-pip ;;
+         msys)   echo "mingw-w64-x86_64-python" ;;
+         *)      echo python3 ;;
+       esac ;;
+@@ -366,7 +368,7 @@
+ "3|Yunzai-Bot|node|Yunzai-Bot|https://gitee.com/Le-niao/Yunzai-Bot;https://github.com/Le-niao/Yunzai-Bot||初代版本，更新较少"
+ "4|Adachi-BOT|node|Adachi-BOT|https://github.com/SilveryStar/Adachi-BOT||TypeScript 编写，需 ts-node，安装较重"
+ "5|Zhenxun|py|zhenxun_bot|https://github.com/zhenxun-org/zhenxun_bot||需 PostgreSQL 与 playwright，手机不建议"
+-"6|LittlePaimon|plugin|LittlePaimon|https://github.com/CMHopeSunshine/LittlePaimon||原神插件，需先有 NoneBot 环境"
++"6|LittlePaimon|py|LittlePaimon|https://github.com/CMHopeSunshine/LittlePaimon||原神 NoneBot2 机器人（独立运行，需另接协议端）"
+ "7|ZeroBot|go|ZeroBot|https://github.com/wdvxdr1123/ZeroBot||Go 框架，需自己写 main.go"
+ "8|go-cqhttp|bin|go-cqhttp||[linux-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_arm64.tar.gz;[linux-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_amd64.tar.gz;[linux-armv7]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_armv7.tar.gz;[linux-386]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_386.tar.gz;[darwin-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_arm64.tar.gz;[darwin-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_amd64.tar.gz;[win-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_amd64.zip;[win-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_arm64.zip;[win-386]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_386.zip|QQ 协议端，静态二进制，全平台可用"
+ "9|Lagrange.OneBot|bin|Lagrange||[linux-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-arm64_net9.0_SelfContained.tar.gz;[linux-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-x64_net9.0_SelfContained.tar.gz;[linux-armv7]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-arm_net9.0_SelfContained.tar.gz;[darwin-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_osx-arm64_net9.0_SelfContained.tar.gz;[darwin-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_osx-x64_net9.0_SelfContained.tar.gz;[win-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_win-x64_net9.0_SelfContained.zip|QQ 协议端，.NET 自包含，需 glibc/NET 运行时"
+@@ -783,8 +785,17 @@
+ }
+ 
+ inst_py(){
+-  local name="$1" dir="$2" repos="$3"
+-  need git git; need python python
++  local name="$1" dir="$2" repos="$3" pyb=""
++  need git git
++  # 解释器兜底：Debian/Ubuntu/Alpine/RedHat 只有 python3，没有 python 别名
++  if command -v python3 >/dev/null 2>&1; then pyb=python3
++  elif command -v python >/dev/null 2>&1;  then pyb=python
++  else
++    pkg_install python >>"$LOG" 2>&1 || true
++    hash -r
++    command -v python3 >/dev/null 2>&1 && pyb=python3 || command -v python >/dev/null 2>&1 && pyb=python \
++      || die "Python 不可用：请手动安装 Python 3.10+ 后重试"
++  fi
+   if [ "$DRYRUN" != 1 ]; then
+     [ "$OS" = debian ] && { pkg_install venv >>"$LOG" 2>&1 || warn "python3-venv 装不上，venv 创建可能失败"; }
+     [ "$OS" = alpine ] && { pkg_install "python3-dev" >>"$LOG" 2>&1; pkg_install build >>"$LOG" 2>&1; }
+@@ -792,18 +803,28 @@
+   clone_repo "$dir" "$repos"
+   if [ "$DRYRUN" != 1 ]; then
+     cd "$HOME/$dir" || die "进不去 ~/$dir"
+-    python -m venv .venv 2>&1 | tee -a "$LOG" || die "虚拟环境创建失败（Debian 系先装 python3-venv）"
++    "$pyb" -m venv .venv 2>&1 | tee -a "$LOG" || die "虚拟环境创建失败（Debian 系先装 python3-venv）"
+     .venv/bin/pip install -U pip -q >>"$LOG" 2>&1 || true
++    local pyver
++    pyver=$(.venv/bin/python -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null)
++    case "$pyver" in
++      3.1[0-9]|3.[2-9]*) ;;
++      *) warn "Python $pyver 偏低，该 Bot 建议 3.10 以上" ;;
++    esac
+   fi
++  # 依赖：优先 requirements.txt（各项目锁定的可运行清单，兼容性最好）；
++  # 没有 requirements 才走 pyproject 可编辑安装
+   if [ -f "$HOME/$dir/requirements.txt" ]; then
+-    py_pip "$HOME/$dir" -r requirements.txt || warn "Python 依赖有报错，可手动重试"
++    py_pip "$HOME/$dir" -r requirements.txt || warn "Python 依赖有报错，可进目录手动重试"
+   elif [ -f "$HOME/$dir/pyproject.toml" ]; then
+-    py_pip "$HOME/$dir" -e . || warn "Python 依赖有报错"
++    py_pip "$HOME/$dir" -e . || warn "Python 依赖有报错，可进目录手动重试"
+   fi
+-  if [ -f "$HOME/$dir/bot.py" ]; then
++  # 入口：根目录 bot.py 优先（LittlePaimon 固定 bot.py）；Zhenxun 没有 __main__.py，
++  # 必须走 CLI 模块 zhenxun.cli
++  if [ -f "$HOME/$dir/bot.py" ] || [ "$name" = "LittlePaimon" ]; then
+     write_start "$dir" '.venv/bin/python bot.py'
+   else
+-    write_start "$dir" '.venv/bin/python -m zhenxun'
++    write_start "$dir" '.venv/bin/python -m zhenxun.cli'
+   fi
+ }
+ 
+@@ -915,9 +936,8 @@
+   dir=$(f "$line" 4); repos=$(f "$line" 5); binurl=$(f "$line" 6); note=$(f "$line" 7)
+ 
+   case "$name" in
+-    TRSS-Yunzai|Yunzai-Bot|Adachi-BOT|ZeroBot|ZeroBot-Plugin|Zhenxun) pname="需接协议端（装完按 p 配）" ;;
++    TRSS-Yunzai|Yunzai-Bot|Adachi-BOT|ZeroBot|ZeroBot-Plugin|Zhenxun|LittlePaimon) pname="需接协议端（装完按 p 配）" ;;
+     Miao-Yunzai)   pname="自带 icqq，可直接登录" ;;
+-    LittlePaimon)  pname="插件，挂在已有 Bot 下" ;;
+     go-cqhttp|Lagrange.OneBot) pname="它本身就是协议端" ;;
+     *)             pname="待配置" ;;
+   esac
+@@ -1158,7 +1178,7 @@
+  ========================================
+  使用教程（Zhenxun 绪山真寻 Bot）
+  ========================================
+-注意：它必须配 PostgreSQL，纯手机端比较吃资源，能跑但慢。
++注意：它必须配 PostgreSQL，纯手机端比较吃资源，能跑但慢；Python 需 3.10+。
+ 
+ 第 1 步：装 PostgreSQL
+     {PKGCMD} postgresql
+@@ -1174,60 +1194,71 @@
+     cp .env.example .env
+     nano .env
+  需要改的关键项：
+-    DRIVER=~fastapi
+     SUPERUSERS=["你的QQ号"]
+-    POSTGRESQL_HOST=127.0.0.1
+-    POSTGRESQL_USER=zhenxun
+-    POSTGRESQL_PASSWORD=留空或你设置的密码
+-    POSTGRESQL_DATABASE=zhenxun
++    DRIVER=~fastapi+~httpx+~websockets
++    HOST=127.0.0.1
++    PORT=8080
++    DB_URL=postgresql://zhenxun:密码@127.0.0.1:5432/zhenxun
++ （DB_URL 是一整条连接串：用户名:密码@主机:端口/库名；没设密码就去掉冒号和密码段）
+ 
+ 第 3 步：启动
+     bash start.sh
+  等价于：
+-    .venv/bin/python -m zhenxun
++    .venv/bin/python -m zhenxun.cli
+  首次启动会自动建表，看到「Running on http://127.0.0.1:8080」即成功。
+ 
+ 第 4 步：接入 QQ
+- 它需要 OneBot 协议端（go-cqhttp 或 NapCat），
+- 在协议端里把上报地址填成 http://127.0.0.1:8080/onebot/v11/ws
++ 它需要 OneBot 协议端（go-cqhttp 或 Lagrange），
++ 协议端按 OneBot v11 反向 WS / 正向 WS 对应到 8080 端口，具体看协议端配置。
+ 
+ 第 5 步：验证
+  私聊发 帮助，有回复即通。
+ 
+ 常见问题
+- 1) 报 asyncpg 连接失败：确认 pg_ctl start 已执行且 .env 里账号密码对
+- 2) 报 playwright 缺浏览器：python -m playwright install chromium（很占空间）
++ 1) 报 asyncpg 连接失败：确认 pg_ctl start 已执行，且 .env 里 DB_URL 的账号密码对
++ 2) 报 playwright 缺浏览器：进 .venv 执行 python -m playwright install chromium（很占空间）
++ 3) 启动提示模块找不到：依赖没装全，回菜单选 3 更新依赖，或手动 .venv/bin/pip install -e .
+ EOF
+ ;; 
+ 
+ LittlePaimon)
+ cat > "$f" <<'EOF'
+ ========================================
+- 使用教程（LittlePaimon 小派蒙插件）
++ 使用教程（LittlePaimon 小派蒙 · NoneBot2 机器人）
+ ========================================
+-这是插件，不能单独启动，必须挂在已有 Bot 下。
++注意：它是独立运行的 NoneBot2 机器人，不是插件，不能塞进别的 Bot 的 plugins 目录；
++      装好后还要另接一个 OneBot 协议端（go-cqhttp / Lagrange）才能登录 QQ。
+ 
+-第 1 步：确认已有 Bot
+- 先用本脚本装好 TRSS-Yunzai / Miao-Yunzai 或 NoneBot 环境。
++第 1 步：确认环境
++    cd ~/{DIR}
++    .venv/bin/python -V
++ 能打印 3.10+ 版本号即正常（依赖已由脚本装到 .venv）。
+ 
+-第 2 步：放进插件目录
+-    cp -r ~/LittlePaimon ~/TRSS-Yunzai/plugins/
+- （把 TRSS-Yunzai 换成你实际用的 Bot 目录名）
++第 2 步：配置 .env
++    cp .env.prod .env
++    nano .env
++ 需要改的关键项：
++    SUPERUSERS=["你的QQ号"]
++    HOST=0.0.0.0
++    PORT=13579
++    NICKNAME=["派蒙", "bot"]
++ （端口 13579 是 NoneBot 监听口，协议端要对上这个端口）
+ 
+-第 3 步：装依赖并重启
+-    cd ~/TRSS-Yunzai
+-    pnpm i
++第 3 步：启动
+     bash start.sh
++ 等价于：
++    .venv/bin/python bot.py
++ 看到 NoneBot 监听 13579 即本体起来了。
+ 
+-第 4 步：验证
+- 群里发 #帮助，能看到「原神」相关菜单即加载成功。
++第 4 步：接入 QQ
++ 用菜单 p 装 go-cqhttp / Lagrange，按 OneBot v11 接到 13579。
+ 
+-第 5 步：配置
+- 部分功能需要米游社 Cookie，按插件提示发送对应指令绑定。
++第 5 步：验证
++ 群里 @机器人 发帮助，能看到「原神」相关菜单即通；部分功能需要米游社 Cookie，按提示绑定。
+ 
+ 常见问题
+- 1) 启动报插件加载失败：多半是版本不匹配，删掉插件目录重新拉最新版
+- 2) 功能报错但没有菜单：依赖没装全，进 Bot 目录重跑 pnpm i
++ 1) 启动报模块找不到：依赖没装全，回菜单选 3 更新依赖
++ 2) 功能报错但没有菜单：进 .venv 重装依赖后重启
+ EOF
+ ;;
+ 
+@@ -1587,7 +1618,10 @@
+            cd "$dir" && step "更新代码" git pull --rebase --autostash
+            case "$kind" in
+              node) ensure_node; ensure_pnpm; step "更新依赖" pnpm_install "$dir" ;;
+-             py)   [ -x .venv/bin/pip ] && step "更新依赖" .venv/bin/pip install -r requirements.txt ;;
++             py)   if [ -x .venv/bin/pip ]; then
++                     if [ -f requirements.txt ]; then step "更新依赖" .venv/bin/pip install -r requirements.txt
++                     else step "更新依赖" .venv/bin/pip install -e .; fi
++                   fi ;;
+              go)   step "更新依赖" go mod download ;;
+            esac
+            msg "更新完成" "重启后生效"
+@@ -1680,22 +1714,25 @@
+ 
+  第 2 步：配置已由脚本写好
+  文件：~/go-cqhttp/config.yml
+- 关键一行：
++ · 接 Yunzai 系（TRSS/Miao/Yunzai-Bot）：反向 WS
+     ws-reverse: universal: ws://127.0.0.1:2536/OneBotv11
+- 这就是 TRSS-Yunzai 的接入点，不要改端口。
++ · 接 ZeroBot / ZeroBot-Plugin：正向 WS 服务端
++   ws: host 127.0.0.1, port 6700
++ 脚本会按已安装的 Bot 家族自动选对应写法，不要混填。
+ 
+ 第 3 步：启动
+    cd ~/go-cqhttp
+    ./go-cqhttp
+ 首次会提示登录，按提示扫码或输密码。
+- 看到「已连接至服务器 / 反向 WS 已连接」即成功。
++ 反向 WS 看到「已连接至服务器 / 反向 WS 已连接」；
++ 正向 WS 看到「监听 0.0.0.0:6700」即成功。
+ 
+ 第 4 步：验证
+  在群里 @机器人 发 #帮助，有菜单就是全链路通了。
+ 
+ 常见问题
+- 1) 一直重连：Bot 没起来，或端口不是 2536
+- 2) 登录提示版本过低：go-cqhttp 已归档，改用 Lagrange（需 proot）
++ 1) 一直重连：Bot 没起来，或端口/模式（正向/反向）对不上
++ 2) 登录提示版本过低：go-cqhttp 维护趋缓，连接不稳可换 Lagrange（需 proot）
+   3) 二维码刷不出来：关掉代理再试
+ EOF
+ ;; 
+@@ -1847,7 +1884,8 @@
+ }
+ 
+ proto_gocq(){
+-  local dir="$HOME/go-cqhttp" qq pass cfg
++  local dir="$HOME/go-cqhttp" qq pass cfg zb=0
++  [ -d "$HOME/ZeroBot" ] || [ -d "$HOME/ZeroBot-Plugin" ] && zb=1
+   [ -d "$dir" ] || { warn "还没装 go-cqhttp，回主菜单选第 8 项"; return 1; }
+   qq="${BOTM_QQ:-}"
+   [ -n "$qq" ] || qq=$(ask "机器人 QQ 号" "机器人 QQ 号（纯数字）：")
+ @@ -1857,7 +1895,34 @@
+   cfg="$dir/config.yml"
+   if [ -f "$cfg" ] && ! confirm "覆盖配置" "$cfg 已存在，会覆盖成新的，继续？"; then return 0; fi
+   if [ "$DRYRUN" = 1 ]; then
+-    printf '%s  [模拟] 写 %s，反向连 ws://127.0.0.1:%s%s%s\n' "$D" "$cfg" "$PROTO_API_PORT" "$PROTO_API_PATH" "$O" >&2
++    if [ "$zb" = 1 ]; then
++      printf '%s  [模拟] 写 %s，正向 WS 服务端 127.0.0.1:6700（ZeroBot 系）%s\n' "$D" "$cfg" "$O" >&2
++    else
++      printf '%s  [模拟] 写 %s，反向连 ws://127.0.0.1:%s%s%s\n' "$D" "$cfg" "$PROTO_API_PORT" "$PROTO_API_PATH" "$O" >&2
++    fi
++  elif [ "$zb" = 1 ]; then
++    # ZeroBot / ZeroBot-Plugin 是 WS 客户端，需要 go-cqhttp 起正向 WS 服务端（6700）
++    cat > "$cfg" <<EOF
++account:
++  uin: $qq
++  password: "$pass"
++  encrypt: false
++  status: 0
++message:
++  post-format: array
++output:
++  log-level: warn
++  debug: false
++database:
++  leveldb:
++    enable: true
++servers:
++  - ws:
++      host: 127.0.0.1
++      port: 6700
++      reconnect-interval: 3000
++EOF
++    ok "已写 $cfg（正向 WS 服务端 6700，给 ZeroBot 系连接）"
+   else
+     cat > "$cfg" <<EOF
+ account:
+@@ -1881,7 +1946,11 @@
+     ok "已写 $cfg"
+   fi
+   proto_guide gocq
+-  msg "下一步" "1) 先把 Bot 起起来（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录\n\n教程：$BASE/协议端-gocq-教程.txt"
++  if [ "$zb" = 1 ]; then
++    msg "下一步" "1) 先启动 ZeroBot / ZeroBot-Plugin\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录，看到正向 WS 监听 6700 即接上\n\n教程：$BASE/协议端-gocq-教程.txt"
++  else
++    msg "下一步" "1) 先把 Bot 起起来（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录\n\n教程：$BASE/协议端-gocq-教程.txt"
++  fi
+ }
+ 
+ proto_lagrange(){
