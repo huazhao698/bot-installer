@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.3.0**（BUILD 20261213a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.4.0**（BUILD 20261216a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -85,7 +85,7 @@ bash bot-install.sh --help
 | 3 | Yunzai-Bot | Node | 改 config.yaml 后启动扫码 | 初代版本，更新较少 |
 | 4 | Adachi-BOT | Node/TS | `pnpm start`，需 ts-node | TypeScript，安装较重 |
 | 5 | Zhenxun | Python | 需先建 PostgreSQL | 功能全，但很吃资源 |
-| 6 | LittlePaimon | 插件 | 放进目标 Bot 的 plugins/ | 原神插件，不能单独启动 |
+| 6 | LittlePaimon | Python | 独立 NoneBot2 机器人，需另接协议端 | 原神多功能机器人 |
 | 7 | ZeroBot | Go 框架 | 自写 main.go 再编译 | 只有框架，无成品入口 |
 | 8 | go-cqhttp | 二进制 | 菜单 p 写配置后扫码 | QQ 协议端，静态二进制，手机可直接跑 |
 | 9 | Lagrange.OneBot | 二进制 | 需 proot（glibc） | QQ 协议端，.NET 自包含 |
@@ -99,7 +99,7 @@ bash bot-install.sh --help
 
 | 菜单项 | 协议端 | 手机端可行性 | 脚本会做什么 |
 |---|---|---|---|
-| 1 | go-cqhttp | 原生可用 | 写 `config.yml`，反向连 `ws://127.0.0.1:2536/OneBotv11` |
+| 1 | go-cqhttp | 原生可用 | 写 `config.yml`：Yunzai 反向连 2536，ZeroBot 系正向 WS 6700 |
 | 2 | Lagrange.OneBot | 需 proot | 写 `appsettings.json`，同样反向连 2536 |
 | 3 | NapCat | 装不了（要 Linux QQ） | 给替代路线：电脑/服务器跑，手机连它的 IP |
 | 4 | Milky | 只配 Bot 侧 | 开 `enable`、写 host/port（默认 3000） |
@@ -231,7 +231,7 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 | 文件 | 作用 |
 |---|---|
 | `install.sh` | 引导脚本：三源下载主脚本 → 校验大小/`VERSION`/语法 → 执行（不用 `curl \| bash`，避免吃 stdin） |
-| `bot-install.sh` | 主脚本，全部逻辑（约 2200 行纯 bash，`shellcheck -S warning` 零告警） |
+| `bot-install.sh` | 主脚本，全部逻辑（约 2300 行纯 bash，`shellcheck -S warning` 零告警） |
 | `bots.conf` | Bot 清单，运行时实时拉取 |
 | `bot-install-termux.sh` | 兼容转发壳，老链接仍可用 |
 | `.github/workflows/validate.yml` | push 时校验脚本语法与清单格式 |
@@ -252,6 +252,7 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 
 ## 版本记录
 
+- **v7.4.0** 可用性复核修复：修正 Zhenxun 启动入口（无 `__main__.py`，改为 `python -m zhenxun.cli`）；Python 解释器做 `python3` 兜底（Debian 系无 `python` 别名），venv 创建不再 command not found；Arch 包名修正（`python` / `python-pip`）；Zhenxun 教程按真实 `.env.example` 改为单条 `DB_URL` 连接串；LittlePaimon 实为独立 NoneBot2 机器人（`bot.py` 入口），从「插件」改回 `py` 类型并重写教程；go-cqhttp 配置按已装 Bot 家族自动区分 Yunzai 反向 WS(2536) 与 ZeroBot 正向 WS(6700)；Python 版本低于 3.10 给出明确警告。
 - **v7.3.0** 全面体检修复：清单条目安全校验（坏目录名不再可能触发误删）；重装改为「克隆成功才替换」，失败保留旧装；自动保留 config 等配置；新增 `--uninstall`；`--verify` 支持多源逐个探测并兼容不支持 HEAD 的服务器；pnpm 安装前补 npm（Debian 分包问题）；systemd 单元路径含空格也能启动；日志自动滚动；清掉 `tsab` 残留文案，`shellcheck` 告警清零。
 - **v7.2.0** 入口命令改为 `hzab`（保留 `botm`，不占用 TRSS 的 `tsab`）；已装 Bot 直达启停菜单；启停菜单新增重新安装；命令目录不在 PATH 时自动写入。
 - **v7.1.0** 重写 go-cqhttp / Lagrange 教程，与 2536 实际链路对齐；新增 `--install` 非交互安装。
