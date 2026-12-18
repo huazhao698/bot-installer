@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.7.1**（BUILD 20261218n）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.8.0**（BUILD 20261218p）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -255,6 +255,13 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v7.8.0** 专治"下载慢、卡住、自己断"：
+  - **开机先测速换源**：Termux 官方源在国内常年只有十几 KB/s（实测 11 KB/s，镜像 57 KB/s），脚本启动先给清华/中科大/北外/官方各测一次速度，当前源慢到 70% 以下就直接换，原 `sources.list` 备份、`pkg update` 校验不过自动还原。不想让它动源就 `BOTM_NOMIRROR=1`。
+  - **慢到没救就判失败**：`curl` 加 `--speed-limit 3072 --speed-time 12`，低于 3 KB/s 撑不过 12 秒直接放弃换下一个源，不再一挂十几分钟；下载带 `--progress-bar`，能看见在动。
+  - **断了能续**：`curl -C -`，大文件（Node 包、pip 包）断流后从断点接着下，不再从 0 开始。
+  - **git 不再假死**：`GIT_HTTP_LOW_SPEED_LIMIT=3072`、`GIT_HTTP_LOW_SPEED_TIME=15`，加 `-c http.version=HTTP/1.1`，拉代码卡住会主动断开走下一个地址，而不是等到 `RPC failed`。
+  - **国内优先镜像**：Termux / `BOTM_CN=1` 下 `pnpm i` 先走 `registry.npmmirror.com`、`pip` 先走清华源，失败再退回官方源（原来要等官方源失败才换，等于先白等一轮）。
 
 - **v7.7.1** 开机先做环境体检，缺什么当场装好再进菜单（跟 TRSS 脚本一个思路）：
   - **启动即预检**：进来先查 `curl`、`git`，缺的直接用包管理器装上，装好复核一遍再进主菜单，不再等你选完 Bot 才在某一步报「找不到 git」。

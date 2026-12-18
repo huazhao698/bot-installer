@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.7.1"
-BUILD="20261218n"
+VERSION="7.8.0"
+BUILD="20261218p"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -256,23 +256,78 @@ pkgname(){   # 通用名 → 本平台包名
 
 #  Termux 自举重建 / 手动换过源之后，官方源常常连不上，这里自动切国内镜像
 #  只在 pkg update 失败时调用，原 sources.list 会备份一份
+TERMUX_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/termux https://mirrors.ustc.edu.cn/termux https://mirrors.bfsu.edu.cn/termux"
+
+# 只把 termux-main 这一行换成指定镜像，root-repo / x11-repo 等原样保留
+termux_repo_apply(){
+  local base="$1" f="${PREFIX:-}/etc/apt/sources.list" rest="$HOME/.bots/sources.keep"
+  [ -n "${PREFIX:-}" ] && [ -f "$f" ] || return 1
+  grep -v 'termux-main' "$f" >"$rest" 2>/dev/null || : >"$rest"
+  { cat "$rest"; printf 'deb %s/apt/termux-main stable main\n' "$base"; } > "$f"
+}
+
+# 测一个源的下载速度（字节/秒），拿不到就返回 0
+termux_mirror_speed(){
+  local base="$1" sp
+  sp=$(curl -o /dev/null -sL -m 6 --connect-timeout 4 \
+        -w '%{speed_download}' "$base/apt/termux-main/dists/stable/Release" 2>/dev/null)
+  case "$sp" in ''|*[!0-9.]*) echo 0 ;; *) echo "${sp%%.*}" ;; esac
+}
+
+# 当前 sources.list 里 termux-main 指向哪个源
+termux_repo_current(){
+  local f="${PREFIX:-}/etc/apt/sources.list"
+  [ -f "$f" ] || { echo ""; return; }
+  sed -n 's|^deb[[:space:]]\+\([^ ]*\).*termux-main.*|\1|p' "$f" | head -n1
+}
+
+# 主动体检：官方源在国内常见"能连、很慢"，等到它报错才换源就晚了。
+# 这里直接测速，最快的不是当前源就换过去（原文件备份，切完 pkg update 验证）
+termux_repo_fast(){
+  local cur best best_sp=0 m sp
+  [ "$OS" = termux ] || return 0
+  [ "$DRYRUN" = 1 ] && return 0
+  [ "${BOTM_NOMIRROR:-0}" = 1 ] && return 0
+  [ -n "${PREFIX:-}" ] || return 0
+  cur=$(termux_repo_current)
+  [ -n "$cur" ] || return 0
+  for m in $TERMUX_MIRRORS; do
+    sp=$(termux_mirror_speed "$m")
+    [ "$sp" -gt "$best_sp" ] 2>/dev/null && { best="$m"; best_sp="$sp"; }
+  done
+  [ -n "${best:-}" ] || return 0
+  [ "$best_sp" -lt 20000 ] 2>/dev/null && return 0   # 镜像也慢，别折腾
+  case "$cur" in "$best"*) return 0 ;; esac
+  sp=$(termux_mirror_speed "$cur")
+  # 当前源已经比镜像快（或相当）就不动它
+  [ "$sp" -ge $((best_sp * 7 / 10)) ] 2>/dev/null && return 0
+  warn "当前源只有 $((sp / 1024)) KB/s，${best#https://} 有 $((best_sp / 1024)) KB/s，自动换源"
+  cp -f "$PREFIX/etc/apt/sources.list" "$PREFIX/etc/apt/sources.list.bak.hzab" 2>/dev/null || true
+  termux_repo_apply "$best" || return 0
+  if pkg update -y >>"$LOG" 2>&1; then
+    ok "已切到 ${best#https://}（原文件备份到 sources.list.bak.hzab）"
+  else
+    [ -f "$PREFIX/etc/apt/sources.list.bak.hzab" ] && cp -f "$PREFIX/etc/apt/sources.list.bak.hzab" "$PREFIX/etc/apt/sources.list"
+    warn "新源校验失败，已还原原 sources.list"
+  fi
+  return 0
+}
+
 termux_repo_fix(){
   [ "$OS" = termux ] || return 1
   [ "$DRYRUN" = 1 ] && return 1
-  local f="${PREFIX:-}/etc/apt/sources.list" m rest="$HOME/.bots/sources.keep"
-  [ -n "${PREFIX:-}" ] && [ -f "$f" ] || return 1
-  cp -f "$f" "$f.bak.hzab" 2>/dev/null || true
-  # 只替换 termux-main 那一行，root-repo / x11-repo 等其它源原样保留
-  grep -v 'termux-main' "$f" >"$rest" 2>/dev/null || : >"$rest"
-  warn "Termux 官方源连不上，改用国内镜像（原文件备份到 sources.list.bak.hzab）"
-  for m in "https://mirrors.tuna.tsinghua.edu.cn/termux" "https://mirrors.ustc.edu.cn/termux" "https://mirrors.bfsu.edu.cn/termux"; do
-    { cat "$rest"; printf 'deb %s/apt/termux-main stable main\n' "$m"; } > "$f"
+  [ -n "${PREFIX:-}" ] && [ -f "$PREFIX/etc/apt/sources.list" ] || return 1
+  cp -f "$PREFIX/etc/apt/sources.list" "$PREFIX/etc/apt/sources.list.bak.hzab" 2>/dev/null || true
+  warn "Termux 官方源装不上，改用国内镜像（原文件备份到 sources.list.bak.hzab）"
+  local m
+  for m in $TERMUX_MIRRORS; do
+    termux_repo_apply "$m" || return 1
     if pkg update -y >>"$LOG" 2>&1; then
       ok "已切到 ${m#https://}"
       return 0
     fi
   done
-  [ -f "$f.bak.hzab" ] && cp -f "$f.bak.hzab" "$f"
+  [ -f "$PREFIX/etc/apt/sources.list.bak.hzab" ] && cp -f "$PREFIX/etc/apt/sources.list.bak.hzab" "$PREFIX/etc/apt/sources.list"
   warn "国内镜像也不通；请手动执行 termux-change-repo 选一个就近的源"
   return 1
 }
@@ -322,6 +377,8 @@ pkg_install(){
 preflight(){
   local t still=() miss=()
   [ "$DRYRUN" = 1 ] && return 0
+  # 国内网络下 Termux 官方源常见"能连、几 KB/s"，先把源换快，后面每一步都不再干等
+  termux_repo_fast
   for t in curl git; do
     command -v "$t" >/dev/null 2>&1 || miss+=("$t")
   done
@@ -889,6 +946,17 @@ ensure_pnpm(){
   ok "pnpm $(pnpm -v 2>/dev/null)"
 }
 
+# 国内链路优先走镜像（Termux / 手动 BOTM_CN=1）
+cn_pref(){ [ "$OS" = termux ] || [ "${BOTM_CN:-0}" = 1 ]; }
+
+# git 自己不看速度，国内链路常是"卡十分钟再报 RPC failed"，这里强制低速即断，
+# 并且默认走 HTTP/1.1（部分代理下 HTTP/2 会中途断流）
+git_clone(){
+  GIT_HTTP_LOW_SPEED_LIMIT=3072 GIT_HTTP_LOW_SPEED_TIME=15 GIT_TERMINAL_PROMPT=0 \
+  git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 \
+      clone --depth 1 --progress "$1" "$2"
+}
+
 #------------------------------------------------------------
 #  网络下载：直连失败自动走镜像
 #------------------------------------------------------------
@@ -896,7 +964,11 @@ dl(){
   local src="$1" dest="$2" m
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 下载 %s%s\n' "$D" "$src" "$O" >&2; return 0; }
   rm -f "$dest"
-  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 900 -o "$dest" "$src" 2>/dev/null && [ -s "$dest" ]; then
+  # --speed-limit/--speed-time：低于 3KB/s 撑不过 12 秒就判失败，别一直挂着
+  # -C -：断了续传，不从头再来
+  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
+       --speed-limit 3072 --speed-time 12 -C - --progress-bar \
+       -o "$dest" "$src" 2>/dev/null && [ -s "$dest" ]; then
     return 0
   fi
   case "$src" in
@@ -906,7 +978,9 @@ dl(){
   # 镜像不止一个：单个代理常年挂，实测 ghproxy.net 会直接断流，gh-proxy.com / ghfast.top 还能用
   for m in "https://ghproxy.net/" "https://gh-proxy.com/" "https://ghfast.top/"; do
     warn "直连失败，走镜像重试：${m#https://}"
-    if curl -fL --retry 1 --connect-timeout 15 --max-time 900 -o "$dest" "$m$src" 2>/dev/null && [ -s "$dest" ]; then
+    if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
+         --speed-limit 3072 --speed-time 12 -C - --progress-bar \
+         -o "$dest" "$m$src" 2>/dev/null && [ -s "$dest" ]; then
       return 0
     fi
   done
@@ -1051,6 +1125,14 @@ pnpm_install(){
       fi
       return "$rc"
     }
+    if cn_pref; then
+      # 国内直连 registry.npmjs.org 常常几十 KB/s，先镜像能省掉一大半等待
+      echo "  · 国内网络：优先 registry.npmmirror.com" | tee -a "$LOG"
+      _pnpm_try i --registry=https://registry.npmmirror.com && exit 0
+      echo "  ! 镜像失败，退回默认源重试" | tee -a "$LOG"
+      _pnpm_try i
+      exit $?
+    fi
     _pnpm_try i && exit 0
     echo "  ! 默认源失败，切 registry.npmmirror.com 重试" | tee -a "$LOG"
     _pnpm_try i --registry=https://registry.npmmirror.com
@@ -1063,10 +1145,18 @@ py_pip(){
     printf '%s   [模拟] cd %s && pip install %s%s\n' "$D" "$dir" "$*" "$O" >&2; return 0
   fi
   ( cd "$dir" || exit 1
-    .venv/bin/pip install "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
-    echo "  ! 默认源失败，切清华镜像重试" | tee -a "$LOG"
-    .venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "$@" 2>&1 | tee -a "$LOG"
-    [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+    _PIPOPT="--timeout 15 --retries 2"
+    _TUNA="https://pypi.tuna.tsinghua.edu.cn/simple"
+    if cn_pref; then
+      echo "  · 国内网络：优先清华 PyPI 镜像" | tee -a "$LOG"
+      .venv/bin/pip install $_PIPOPT -i "$_TUNA" "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+      .venv/bin/pip install $_PIPOPT "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+    else
+      .venv/bin/pip install $_PIPOPT "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+      echo "  ! 默认源失败，切清华镜像重试" | tee -a "$LOG"
+      .venv/bin/pip install $_PIPOPT -i "$_TUNA" "$@" 2>&1 | tee -a "$LOG"
+      [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+    fi
     # 老项目把版本钉死（numpy 1.24 / pillow 9.5 / shapely 1.x 之类）时，
     # 锁文件在新解释器上根本编不出来，改走 pyproject 的区间依赖往往能装上。
     if [ -f pyproject.toml ]; then
@@ -1098,7 +1188,7 @@ clone_repo(){
     [ -n "$u" ] || continue
     tmp="$BASE/.clone.$$"
     rm -rf "$tmp"
-    step "拉取代码：$u" git clone --depth 1 "$u" "$tmp"
+    step "拉取代码：$u" git_clone "$u" "$tmp"
     if [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
       rm -rf "$dest.old.$$"
       [ -d "$dest" ] && mv "$dest" "$dest.old.$$"
