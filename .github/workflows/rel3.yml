@@ -1,0 +1,33 @@
+name: rel3
+on:
+  push:
+    paths:
+      - '.github/workflows/rel3.yml'
+permissions:
+  contents: write
+jobs:
+  rel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply-and-verify
+        run: |
+          set -euo pipefail
+          cat _rel/p0.b64 _rel/p1.b64 _rel/p2.b64 _rel/p3.b64 > /tmp/p.b64
+          echo "a5404c53cd6711b0d810c2499a0d65ff64a0218727266dee376e6abdda7c8da5  /tmp/p.b64" | sha256sum -c -
+          base64 -d /tmp/p.b64 | gzip -d > /tmp/p.patch
+          git apply --verbose /tmp/p.patch
+          bash -n bot-install.sh
+          grep -q 'VERSION="7.6.0"' bot-install.sh
+          grep -q 'BUILD="20261218j"' bot-install.sh
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          shellcheck -S warning bot-install.sh
+          grep -q 'v7.6.0' README.md
+          rm -f _rel/p.b64
+          git config user.name huazhao698
+          git config user.email 125800177+huazhao698@users.noreply.github.com
+          git add -A
+          git rm -r -q _rel
+          git rm -q .github/workflows/rel3.yml
+          git commit -m 'release: v7.6.0 TRSS 风格键盘选择界面'
+          git push
