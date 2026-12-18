@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.4.0**（BUILD 20261216a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.4.1**（BUILD 20261218a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -85,7 +85,7 @@ bash bot-install.sh --help
 | 3 | Yunzai-Bot | Node | 改 config.yaml 后启动扫码 | 初代版本，更新较少 |
 | 4 | Adachi-BOT | Node/TS | `pnpm start`，需 ts-node | TypeScript，安装较重 |
 | 5 | Zhenxun | Python | 需先建 PostgreSQL | 功能全，但很吃资源 |
-| 6 | LittlePaimon | Python | 独立 NoneBot2 机器人，需另接协议端 | 原神多功能机器人 |
+| 6 | LittlePaimon | Python | 独立 NoneBot2 机器人，需另接协议端 | 原神多功能机器人；依赖锁老版本，**需 Python 3.10/3.11**（3.12 装不上，脚本会自动挑低版本） |
 | 7 | ZeroBot | Go 框架 | 自写 main.go 再编译 | 只有框架，无成品入口 |
 | 8 | go-cqhttp | 二进制 | 菜单 p 写配置后扫码 | QQ 协议端，静态二进制，手机可直接跑 |
 | 9 | Lagrange.OneBot | 二进制 | 需 proot（glibc） | QQ 协议端，.NET 自包含 |
@@ -172,10 +172,11 @@ $PREFIX/bin/hzab        Termux 下的入口命令
 `bots.conf` 每行一个 Bot：
 
 ```
-id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二进制直链|说明
+id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二进制直链|说明|Python 上限(可选)
 ```
 
 - 类型：`node` / `py` / `go` / `gobuild` / `plugin` / `bin`
+- 第 8 段 `pymax` 可选（如 `3.11`）：装依赖锁死老版本的项目时，脚本会优先挑不超过该版本的 `python3.X` 建 venv
 - 二进制项支持按平台挑：`[linux-arm64]地址;[win-amd64]地址;…`
 - 三源拉取：raw → jsDelivr → ghproxy，全失败退本地缓存，再退脚本内置默认
 - 想自己维护清单：`BOTM_MANIFEST=/path/to/bots.conf hzab`
@@ -252,6 +253,14 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 
 ## 版本记录
 
+- **v7.4.1** 深测修复（真机跑通了每个 Bot 的依赖安装）：
+  - **pnpm 10+ 构建脚本**：新版 pnpm 默认跳过依赖构建脚本（esbuild / puppeteer 的 postinstall），不仅让 `pnpm i` 非 0 退出，还会让 Adachi-BOT 自己的 `pnpm start` 预检直接失败——装完根本起不来。识别到 `ERR_PNPM_IGNORED_BUILDS` 后改用允许构建重跑，镜像重试也带同样参数。
+  - **Python 版本上限**：LittlePaimon 依赖锁死 numpy 1.24 / pillow 9.5 / shapely 1.x，在 Python 3.12 上连轮子都编不出来。清单新增可选第 8 段 `pymax`，脚本按上限挑 `python3.11` → `python3.10` 建 venv；挑中的解释器建不出 venv 时自动再降一档。
+  - **venv 缺 ensurepip 兜底**：发行版只装 `python3` 不装 `python3-venv` 时，改走 `--without-pip` + get-pip，不再一句「创建失败」了事。
+  - **pip 回退链**：锁文件装不上且仓库里有 `pyproject.toml` 时，改按区间依赖 `pip install .` 再试一次。
+  - **Zhenxun 配置文件名纠错**：启动器只读 `.env.dev`（首次自动从 `.env.example` 生成），教程原来写 `cp .env.example .env` 会让 `DB_URL` 被 `.env.dev` 里的空值盖掉，必现 asyncpg 连接失败。
+  - **LittlePaimon 配置纠错**：根 `.env` 只有 `ENVIRONMENT=prod`，真正生效的是 `.env.prod`，教程改为直接编辑 `.env.prod`。
+  - **下载镜像扩容**：`ghproxy.net` 实测会断流，改为 `ghproxy.net` → `gh-proxy.com` → `ghfast.top` 依次重试。
 - **v7.4.0** 可用性复核修复：修正 Zhenxun 启动入口（无 `__main__.py`，改为 `python -m zhenxun.cli`）；Python 解释器做 `python3` 兜底（Debian 系无 `python` 别名），venv 创建不再 command not found；Arch 包名修正（`python` / `python-pip`）；Zhenxun 教程按真实 `.env.example` 改为单条 `DB_URL` 连接串；LittlePaimon 实为独立 NoneBot2 机器人（`bot.py` 入口），从「插件」改回 `py` 类型并重写教程；go-cqhttp 配置按已装 Bot 家族自动区分 Yunzai 反向 WS(2536) 与 ZeroBot 正向 WS(6700)；Python 版本低于 3.10 给出明确警告。
 - **v7.3.0** 全面体检修复：清单条目安全校验（坏目录名不再可能触发误删）；重装改为「克隆成功才替换」，失败保留旧装；自动保留 config 等配置；新增 `--uninstall`；`--verify` 支持多源逐个探测并兼容不支持 HEAD 的服务器；pnpm 安装前补 npm（Debian 分包问题）；systemd 单元路径含空格也能启动；日志自动滚动；清掉 `tsab` 残留文案，`shellcheck` 告警清零。
 - **v7.2.0** 入口命令改为 `hzab`（保留 `botm`，不占用 TRSS 的 `tsab`）；已装 Bot 直达启停菜单；启停菜单新增重新安装；命令目录不在 PATH 时自动写入。

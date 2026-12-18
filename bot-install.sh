@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v7.4  ·  全平台
+#  Bot 安装管理器  v7.4.1  ·  全平台
 #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.4.0"
-BUILD="20261216a"
+VERSION="7.4.1"
+BUILD="20261218a"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -359,7 +359,7 @@ step(){
 
 #------------------------------------------------------------
 #  Bot 注册表
-#  id|名称|类型|目录|仓库(;分隔)|二进制直链|说明
+#  id|名称|类型|目录|仓库(;分隔)|二进制直链|说明|Python 上限(可选, 如 3.11)
 #  类型：node / py / go / plugin / bin
 #------------------------------------------------------------
 DEFAULT_BOTS=(
@@ -368,7 +368,7 @@ DEFAULT_BOTS=(
 "3|Yunzai-Bot|node|Yunzai-Bot|https://gitee.com/Le-niao/Yunzai-Bot;https://github.com/Le-niao/Yunzai-Bot||初代版本，更新较少"
 "4|Adachi-BOT|node|Adachi-BOT|https://github.com/SilveryStar/Adachi-BOT||TypeScript 编写，需 ts-node，安装较重"
 "5|Zhenxun|py|zhenxun_bot|https://github.com/zhenxun-org/zhenxun_bot||需 PostgreSQL 与 playwright，手机不建议"
-"6|LittlePaimon|py|LittlePaimon|https://github.com/CMHopeSunshine/LittlePaimon||原神 NoneBot2 机器人（独立运行，需另接协议端）"
+"6|LittlePaimon|py|LittlePaimon|https://github.com/CMHopeSunshine/LittlePaimon||原神 NoneBot2 机器人（独立运行，需另接协议端，需 Python 3.10/3.11）|3.11"
 "7|ZeroBot|go|ZeroBot|https://github.com/wdvxdr1123/ZeroBot||Go 框架，需自己写 main.go"
 "8|go-cqhttp|bin|go-cqhttp||[linux-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_arm64.tar.gz;[linux-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_amd64.tar.gz;[linux-armv7]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_armv7.tar.gz;[linux-386]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_linux_386.tar.gz;[darwin-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_arm64.tar.gz;[darwin-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_darwin_amd64.tar.gz;[win-amd64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_amd64.zip;[win-arm64]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_arm64.zip;[win-386]https://github.com/Mrs4s/go-cqhttp/releases/latest/download/go-cqhttp_windows_386.zip|QQ 协议端，静态二进制，全平台可用"
 "9|Lagrange.OneBot|bin|Lagrange||[linux-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-arm64_net9.0_SelfContained.tar.gz;[linux-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-x64_net9.0_SelfContained.tar.gz;[linux-armv7]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-arm_net9.0_SelfContained.tar.gz;[darwin-arm64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_osx-arm64_net9.0_SelfContained.tar.gz;[darwin-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_osx-x64_net9.0_SelfContained.tar.gz;[win-amd64]https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_win-x64_net9.0_SelfContained.zip|QQ 协议端，.NET 自包含，需 glibc/NET 运行时"
@@ -522,19 +522,24 @@ ensure_pnpm(){
 #  网络下载：直连失败自动走镜像
 #------------------------------------------------------------
 dl(){
-  local src="$1" dest="$2" alt=""
+  local src="$1" dest="$2" m
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 下载 %s%s\n' "$D" "$src" "$O" >&2; return 0; }
   rm -f "$dest"
   if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 900 -o "$dest" "$src" 2>/dev/null && [ -s "$dest" ]; then
     return 0
   fi
   case "$src" in
-    https://github.com/*|https://raw.githubusercontent.com/*) alt="https://ghproxy.net/$src" ;;
+    https://github.com/*|https://raw.githubusercontent.com/*) ;;
+    *) return 1 ;;
   esac
-  if [ -n "$alt" ]; then
-    warn "直连失败，走镜像重试"
-    curl -fL --retry 2 --connect-timeout 15 --max-time 900 -o "$dest" "$alt" 2>/dev/null && [ -s "$dest" ] && return 0
-  fi
+  # 镜像不止一个：单个代理常年挂，实测 ghproxy.net 会直接断流，gh-proxy.com / ghfast.top 还能用
+  for m in "https://ghproxy.net/" "https://gh-proxy.com/" "https://ghfast.top/"; do
+    warn "直连失败，走镜像重试：${m#https://}"
+    if curl -fL --retry 1 --connect-timeout 15 --max-time 900 -o "$dest" "$m$src" 2>/dev/null && [ -s "$dest" ]; then
+      return 0
+    fi
+  done
+  rm -f "$dest"
   return 1
 }
 
@@ -651,15 +656,32 @@ ensure_redis(){
 #  依赖安装：失败自动换国内镜像
 #------------------------------------------------------------
 pnpm_install(){
-  local dir="$1"
+  local dir="$1" out rc
   if [ "$DRYRUN" = 1 ]; then
     printf '%s   [模拟] cd %s && pnpm i%s\n' "$D" "$dir" "$O" >&2; return 0
   fi
   ( cd "$dir" || exit 1
-    pnpm i 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+    # pnpm 10 起默认不跑依赖的构建脚本：esbuild / puppeteer 这类包的 postinstall 被跳过，
+    # 不但会让 pnpm 以非 0 退出，还会让项目自己的 pnpm 预检（pnpm start）直接失败。
+    # 识别到该提示就用“允许构建”再跑一遍，别把它当普通失败吞掉。
+    _pnpm_try(){
+      out=$(pnpm "$@" 2>&1); rc=$?
+      printf '%s\n' "$out" | tee -a "$LOG"
+      if printf '%s' "$out" | grep -q 'ERR_PNPM_IGNORED_BUILDS'; then
+        echo "  ! 当前 pnpm 默认跳过依赖构建脚本，改为允许构建后重跑" | tee -a "$LOG"
+        out=$(pnpm "$@" --config.dangerously-allow-all-builds=true 2>&1); rc=$?
+        printf '%s\n' "$out" | tee -a "$LOG"
+        if [ "$rc" != 0 ]; then
+          out=$(pnpm "$@" --config.dangerouslyAllowAllBuilds=true 2>&1); rc=$?
+          printf '%s\n' "$out" | tee -a "$LOG"
+        fi
+      fi
+      return "$rc"
+    }
+    _pnpm_try i && exit 0
     echo "  ! 默认源失败，切 registry.npmmirror.com 重试" | tee -a "$LOG"
-    pnpm i --registry=https://registry.npmmirror.com 2>&1 | tee -a "$LOG"
-    exit "${PIPESTATUS[0]}" )
+    _pnpm_try i --registry=https://registry.npmmirror.com
+    exit $? )
 }
 
 py_pip(){
@@ -671,7 +693,15 @@ py_pip(){
     .venv/bin/pip install "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
     echo "  ! 默认源失败，切清华镜像重试" | tee -a "$LOG"
     .venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "$@" 2>&1 | tee -a "$LOG"
-    exit "${PIPESTATUS[0]}" )
+    [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+    # 老项目把版本钉死（numpy 1.24 / pillow 9.5 / shapely 1.x 之类）时，
+    # 锁文件在新解释器上根本编不出来，改走 pyproject 的区间依赖往往能装上。
+    if [ -f pyproject.toml ]; then
+      echo "  ! 锁文件装不上，改按 pyproject.toml 的区间依赖重试" | tee -a "$LOG"
+      .venv/bin/pip install . 2>&1 | tee -a "$LOG"
+      exit "${PIPESTATUS[0]}"
+    fi
+    exit 1 )
 }
 
 #------------------------------------------------------------
@@ -766,7 +796,9 @@ inst_node(){
     pnpm_install "$HOME/$dir" || warn "依赖安装有报错，可进目录手动 pnpm i 再试"
   fi
   if [ "$DRYRUN" = 1 ]; then
-    entry="app"
+    # 模拟模式下没克隆仓库，按项目实际入口给个接近真实的命令
+    # （Adachi-BOT 有 tsconfig，真正跑的是 pnpm start → ts-node app.ts）
+    case "$name" in Adachi-BOT) entry="" ;; *) entry="app" ;; esac
   elif [ -f tsconfig.json ]; then
     entry=""
   elif [ -f app.js ]; then entry="app"
@@ -784,8 +816,25 @@ inst_node(){
   ok "启动脚本：~/$dir/start.sh（实际执行：$startcmd）"
 }
 
+make_venv(){
+  local pyb="$1" d="$2"
+  "$pyb" -m venv "$d" >>"$LOG" 2>&1 && return 0
+  # 很多发行版的 python3.X 装了却没带 ensurepip（python3.11-venv 没装就是这样），
+  # venv 会在 ensurepip 那步失败；--without-pip 能建出环境，再补一份 pip 即可
+  warn "venv 创建失败（多半是没装 ensurepip），改用 --without-pip + get-pip 兜底"
+  rm -rf "$d"
+  "$pyb" -m venv --without-pip "$d" >>"$LOG" 2>&1 || { rm -rf "$d"; return 1; }
+  if command -v curl >/dev/null 2>&1 \
+     && curl -fsSL --connect-timeout 10 --max-time 120 -o "$BASE/get-pip.py" https://bootstrap.pypa.io/get-pip.py 2>/dev/null; then
+    if "$d/bin/python" "$BASE/get-pip.py" >>"$LOG" 2>&1; then rm -f "$BASE/get-pip.py"; return 0; fi
+  fi
+  rm -f "$BASE/get-pip.py"
+  rm -rf "$d"
+  return 1
+}
+
 inst_py(){
-  local name="$1" dir="$2" repos="$3" pyb=""
+  local name="$1" dir="$2" repos="$3" pymax="${4:-}" pyb="" j pyver="" alt="" maxm="" k=0
   need git git
   # 解释器兜底：Debian/Ubuntu/Alpine/RedHat 只有 python3，没有 python 别名
   if command -v python3 >/dev/null 2>&1; then pyb=python3
@@ -796,6 +845,17 @@ inst_py(){
     command -v python3 >/dev/null 2>&1 && pyb=python3 || command -v python >/dev/null 2>&1 && pyb=python \
       || die "Python 不可用：请手动安装 Python 3.10+ 后重试"
   fi
+  # 清单里写了 pymax 的（如 LittlePaimon 锁死 numpy 1.24 / pillow 9.5 / shapely 1.x），
+  # 优先找一台满足上限的解释器；新版 Python 编不出老依赖的轮子，强行装只会失败
+  if [ -n "$pymax" ]; then
+    local maxm="${pymax#*.}"
+    case "$maxm" in ''|*[!0-9]*) maxm=11 ;; esac
+    j="$maxm"
+    while [ "$j" -ge 9 ]; do
+      if command -v "python3.$j" >/dev/null 2>&1; then pyb="python3.$j"; break; fi
+      j=$((j-1))
+    done
+  fi
   if [ "$DRYRUN" != 1 ]; then
     [ "$OS" = debian ] && { pkg_install venv >>"$LOG" 2>&1 || warn "python3-venv 装不上，venv 创建可能失败"; }
     [ "$OS" = alpine ] && { pkg_install "python3-dev" >>"$LOG" 2>&1; pkg_install build >>"$LOG" 2>&1; }
@@ -803,14 +863,34 @@ inst_py(){
   clone_repo "$dir" "$repos"
   if [ "$DRYRUN" != 1 ]; then
     cd "$HOME/$dir" || die "进不去 ~/$dir"
-    "$pyb" -m venv .venv 2>&1 | tee -a "$LOG" || die "虚拟环境创建失败（Debian 系先装 python3-venv）"
+    if ! make_venv "$pyb" .venv; then
+      # 有的发行版 python3.X 没带 ensurepip，apt 里对应包叫 python3.X-venv
+      [ -n "$PKG" ] && { pkg_install venv >>"$LOG" 2>&1 || true; }
+      if ! make_venv "$pyb" .venv; then
+        # 再往下找一个真能建出 venv 的版本（系统里的 python3.11 可能是残缺构建）
+        alt=""
+        if [ -n "$pymax" ]; then
+          maxm="${pymax#*.}"
+          case "$maxm" in ''|*[!0-9]*) maxm=11 ;; esac
+          k=$((maxm-1))
+          while [ "$k" -ge 9 ]; do
+            if command -v "python3.$k" >/dev/null 2>&1 && make_venv "python3.$k" .venv; then alt="python3.$k"; break; fi
+            k=$((k-1))
+          done
+        fi
+        [ -n "$alt" ] || die "虚拟环境创建失败：$pyb 建不出 venv（Debian 系装 python3-venv / python3.11-venv，或手动建 .venv）"
+        warn "$pyb 建不出 venv，改用 $alt"
+      fi
+    fi
     .venv/bin/pip install -U pip -q >>"$LOG" 2>&1 || true
-    local pyver
     pyver=$(.venv/bin/python -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null)
     case "$pyver" in
       3.1[0-9]|3.[2-9]*) ;;
       *) warn "Python $pyver 偏低，该 Bot 建议 3.10 以上" ;;
     esac
+    if [ -n "$pymax" ] && [ "$(printf '%s\n%s\n' "$pymax" "$pyver" | sort -V | tail -1)" = "$pyver" ] && [ "$pyver" != "$pymax" ]; then
+      warn "该 Bot 只支持到 Python $pymax，当前 $pyver；依赖可能装不上（先装 python$pymax 再重试）"
+    fi
   fi
   # 依赖：优先 requirements.txt（各项目锁定的可运行清单，兼容性最好）；
   # 没有 requirements 才走 pyproject 可编辑安装
@@ -950,7 +1030,7 @@ do_install(){
   say "开始安装 $name"
   case "$kind" in
     node)   inst_node   "$name" "$dir" "$repos" ;;
-    py)     inst_py     "$name" "$dir" "$repos" ;;
+    py)     inst_py     "$name" "$dir" "$repos" "$(f "$line" 8)" ;;
     go)     inst_go     "$name" "$dir" "$repos" ;;
     gobuild) inst_gobuild "$name" "$dir" "$repos" ;;
     plugin) inst_plugin "$name" "$dir" "$repos" ;;
@@ -1189,17 +1269,19 @@ cat > "$f" <<'EOF'
     createdb -O zhenxun zhenxun
  （Windows/MSYS2 没有 postgres 包，请用官方安装包，或改用 MySQL 驱动）
 
-第 2 步：配置 .env
+第 2 步：配置环境文件（文件名是 .env.dev，不是 .env）
     cd ~/{DIR}
-    cp .env.example .env
-    nano .env
+    cp .env.example .env.dev
+    nano .env.dev
+ （第一次 bash start.sh 时启动器也会自动从 .env.example 生成 .env.dev，已有就不用再 cp）
  需要改的关键项：
     SUPERUSERS=["你的QQ号"]
     DRIVER=~fastapi+~httpx+~websockets
     HOST=127.0.0.1
     PORT=8080
-    DB_URL=postgresql://zhenxun:密码@127.0.0.1:5432/zhenxun
+    DB_URL = "postgresql://zhenxun:密码@127.0.0.1:5432/zhenxun"
  （DB_URL 是一整条连接串：用户名:密码@主机:端口/库名；没设密码就去掉冒号和密码段）
+ （改 .env 不生效：启动器只读 .env.dev，而 .env.dev 自带的 DB_URL="" 会盖掉 .env 里的值）
 
 第 3 步：启动
     bash start.sh
@@ -1215,7 +1297,7 @@ cat > "$f" <<'EOF'
  私聊发 帮助，有回复即通。
 
 常见问题
- 1) 报 asyncpg 连接失败：确认 pg_ctl start 已执行，且 .env 里 DB_URL 的账号密码对
+ 1) 报 asyncpg 连接失败：确认 pg_ctl start 已执行，且 .env.dev 里 DB_URL 的账号密码对
  2) 报 playwright 缺浏览器：进 .venv 执行 python -m playwright install chromium（很占空间）
  3) 启动提示模块找不到：依赖没装全，回菜单选 3 更新依赖，或手动 .venv/bin/pip install -e .
 EOF
@@ -1232,11 +1314,13 @@ cat > "$f" <<'EOF'
 第 1 步：确认环境
     cd ~/{DIR}
     .venv/bin/python -V
- 能打印 3.10+ 版本号即正常（依赖已由脚本装到 .venv）。
+ 要 3.10 或 3.11：它的依赖锁死在 numpy 1.24 / pillow 9.5 / shapely 1.x，
+ 在 Python 3.12 上连轮子都编不出来。脚本会自动挑 python3.11 / python3.10 建 venv；
+ 系统里一个都没有就先装（apt install python3.11 python3.11-venv）再重装本 Bot。
 
-第 2 步：配置 .env
-    cp .env.prod .env
-    nano .env
+第 2 步：配置 .env.prod
+    nano .env.prod
+ （根目录的 .env 只有一行 ENVIRONMENT=prod，别动；真正生效的是 .env.prod）
  需要改的关键项：
     SUPERUSERS=["你的QQ号"]
     HOST=0.0.0.0
