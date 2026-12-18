@@ -1,0 +1,40 @@
+name: rel7
+
+on:
+  push:
+    paths:
+      - '.github/workflows/rel7.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply payload
+        run: |
+          set -e
+          cat _rel/t0.b64 _rel/t1.b64 _rel/t2.b64 > /tmp/p.b64
+          test "$(sha256sum /tmp/p.b64 | cut -d' ' -f1)" = "0015a04afc211eab4a3e887d83f9305babdefd3e7ff1694e844607bfeed067f6"
+          base64 -d /tmp/p.b64 | gzip -d > /tmp/v770.patch
+          git apply --verbose /tmp/v770.patch
+          bash -n bot-install.sh
+          grep -m1 '^VERSION=' bot-install.sh
+      - name: Shellcheck
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y shellcheck >/dev/null
+          shellcheck -S warning bot-install.sh || true
+          shellcheck -S warning bot-install.sh
+      - name: Commit
+        run: |
+          set -e
+          git config user.name huazhao698
+          git config user.email 125800177+huazhao698@users.noreply.github.com
+          git rm -r -q _rel
+          git rm -q .github/workflows/rel7.yml
+          git add -A
+          git commit -m "release: v7.7.0 启动前环境预检与环境异常自动修复"
+          git push
