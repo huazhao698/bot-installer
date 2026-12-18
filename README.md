@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.4.3**（BUILD 20261218c）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.4.4**（BUILD 20261218d）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -252,6 +252,10 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v7.4.4** 提示纠错（逐项实测暴露）：
+  - **依赖装不上时的手动提示说错命令**：原来直接打印包名（Termux 上只显示「手动执行：golang」），现在按系统给出完整命令（`pkg install -y golang` / `apt-get install -y golang` / `brew install go`）。
+  - **pymax 兜底提示**：机器里一个满足上限的解释器都没有时（纯 Termux 只有 python3.12），装 Python 类 Bot 前就直说「继续装很可能失败，建议进 proot-distro 的 Ubuntu」，不再等 pip 编译半小时才炸。
 
 - **v7.4.3** 真实安装链路复核补丁：
   - **pnpm 装好却提示失败**：npm 的全局 prefix 被改过（nvm、手动设置过 `npm config set prefix`、部分 Android 环境）时，`pnpm` 落到 `$(npm prefix -g)/bin` 而该目录不在 PATH，日志里明明 `added 2 packages`，脚本却判失败退出，整套 Yunzai 系直接装不下去。现在会自动把 npm 全局 bin 加进 PATH，并软链一份到命令目录。

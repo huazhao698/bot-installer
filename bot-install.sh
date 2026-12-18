@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.4.3"
-BUILD="20261218c"
+VERSION="7.4.4"
+BUILD="20261218d"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -496,7 +496,9 @@ need(){
   pkg_update 2>&1 | tee -a "$LOG" || warn "索引更新失败，继续尝试安装"
   pkg_install "$g" 2>&1 | tee -a "$LOG"
   hash -r
-  command -v "$cmd" >/dev/null 2>&1 || die "$cmd 仍不可用。手动执行：$(pkgname "$g")"
+  if [ "$PKG" = "brew" ]; then _hint="brew install $(pkgname "$g")"
+  else _hint="$PKG install -y $(pkgname "$g")"; fi
+  command -v "$cmd" >/dev/null 2>&1 || die "$cmd 仍不可用。手动装：$_hint"
 }
 
 ensure_pnpm(){
@@ -877,6 +879,14 @@ inst_py(){
       if command -v "python3.$j" >/dev/null 2>&1; then pyb="python3.$j"; break; fi
       j=$((j-1))
     done
+    # 一个都没找到（Termux 只有 python3.12 就是这种）：提前把话说清楚，别装到一半才炸
+    if [ "$DRYRUN" != 1 ]; then
+      _cv=$("$pyb" -c 'import sys;print(sys.version_info[1])' 2>/dev/null || true)
+      case "$_cv" in
+        ''|*[!0-9]*) : ;;
+        *) [ "$_cv" -gt "$maxm" ] && warn "这台机器只有 $pyb（3.$_cv），该 Bot 依赖锁在 3.$maxm 及以下，继续装很可能失败；手机端建议先 pkg install proot-distro && proot-distro install ubuntu，进 Ubuntu 容器再装" ;;
+      esac
+    fi
   fi
   if [ "$DRYRUN" != 1 ]; then
     [ "$OS" = debian ] && { pkg_install venv >>"$LOG" 2>&1 || warn "python3-venv 装不上，venv 创建可能失败"; }
