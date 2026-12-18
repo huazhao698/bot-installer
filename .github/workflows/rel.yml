@@ -1,0 +1,33 @@
+name: rel
+on:
+  push:
+    paths:
+      - '.github/workflows/rel.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: assemble
+        run: |
+          set -euo pipefail
+          cat _rel/0*.txt | base64 -d | gunzip -c > /tmp/all.patch
+          echo "patch bytes: $(wc -c < /tmp/all.patch)"
+          patch -p1 --batch < /tmp/all.patch
+          echo "74b13091066e5168078d9d84908c725e03482f6b4ba27303740c5d67663469fa  bot-install.sh" | sha256sum -c -
+          echo "6c2eba9f34e50d4760430786cd83388653eecc71cb1a435dc2bed153f177bb54  bots.conf" | sha256sum -c -
+          echo "255db148e307a6f8ba430e667d3a04109023bbd91b88c434e042ec868b7a4d32  README.md" | sha256sum -c -
+          bash -n bot-install.sh && bash -n install.sh
+          grep -n '^VERSION=' bot-install.sh
+      - name: commit
+        run: |
+          set -euo pipefail
+          git config user.name huazhao698
+          git config user.email 125800177+huazhao698@users.noreply.github.com
+          git add bot-install.sh bots.conf README.md
+          git rm -r -q _rel
+          git rm -q .github/workflows/rel.yml
+          git commit -m "release: v7.4.2 Termux shebang + Python C ext hint"
+          git push
