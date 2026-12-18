@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.5.0"
-BUILD="20261218g"
+VERSION="7.5.1"
+BUILD="20261218h"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -1795,8 +1795,13 @@ bot_menu(){
                || { nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 & msg "后台启动" "已后台运行\n输出：$BASE/$2.out"; }
            elif command -v tmux >/dev/null 2>&1; then
              tmux kill-session -t bot 2>/dev/null
-             tmux new -d -s bot "bash '$dir/run.sh'"
-             msg "后台启动" "已在 tmux 会话 bot 运行\n查看：tmux attach -t bot\n停止：tmux kill-session -t bot"
+             if tmux new -d -s bot "bash '$dir/run.sh'" 2>/dev/null && tmux has-session -t bot 2>/dev/null; then
+               msg "后台启动" "已在 tmux 会话 bot 运行\n查看：tmux attach -t bot\n停止：tmux kill-session -t bot"
+             else
+               warn "tmux 会话没起来，改用 nohup 常驻"
+               nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 &
+               msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"
+             fi
            else
              nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 &
              msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"

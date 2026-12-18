@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.5.0**（BUILD 20261218g）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.5.1**（BUILD 20261218h）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -255,6 +255,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v7.5.1** 后台启动不再假报成功：
+  - 选「后台启动」时如果 tmux 在但会话没建起来（socket 权限、tmux 装坏、非 TTY 环境），原来照样显示「已在 tmux 会话 bot 运行」，其实什么都没跑。现在建完会话会 `tmux has-session` 复核，没起来就自动退回 nohup 常驻，并把真实 PID 和输出文件路径报给你。
 
 - **v7.5.0** 界面重做（配色亮度 + 安装流程 UI）：
   - **配色层重写**：改成 256 色取色，暗底终端用提亮后的青/绿/黄/紫（81/114/222/177）配亮白正文（231），不再用 16 色的暗青暗黄；浅底终端自动换成深色系（25/28/130/91 + 近黑正文 232），白底终端也能看清。`COLORFGBG` 自动判明暗，`BOTM_THEME=dark|light` 可强制。
