@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.4.1**（BUILD 20261218a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.4.2**（BUILD 20261218b）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -253,6 +253,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 
 ## 版本记录
 
+- **v7.4.2** Termux / ZeroTermux 专项修复（真机级仿真验证：装 Bot → `hzab` 进菜单 → 后台启动 → 收指令回文本全跑通）：
+  - **入口命令换 Termux 原生 shebang**：Termux 没有 `/usr/bin/env`，生成的 `hzab` / `botm` / `run.sh` / `start.sh` 原来写 `#!/usr/bin/env bash`，没装 `termux-exec` 时会直接 `bad interpreter`。现在检测到 `$PREFIX` 就写 `#!$PREFIX/bin/bash`，裸 Termux 也能双击即跑。
+  - **Python C 扩展前置提醒**：numpy / uvloop / shapely 在纯 Termux（Android libc）下常常编译失败，装 Python 类 Bot 前先提示走 `pkg install proot-distro && proot-distro install ubuntu`，避免卡在 pip 编译半小时。
 - **v7.4.1** 深测修复（真机跑通了每个 Bot 的依赖安装）：
   - **pnpm 10+ 构建脚本**：新版 pnpm 默认跳过依赖构建脚本（esbuild / puppeteer 的 postinstall），不仅让 `pnpm i` 非 0 退出，还会让 Adachi-BOT 自己的 `pnpm start` 预检直接失败——装完根本起不来。识别到 `ERR_PNPM_IGNORED_BUILDS` 后改用允许构建重跑，镜像重试也带同样参数。
   - **Python 版本上限**：LittlePaimon 依赖锁死 numpy 1.24 / pillow 9.5 / shapely 1.x，在 Python 3.12 上连轮子都编不出来。清单新增可选第 8 段 `pymax`，脚本按上限挑 `python3.11` → `python3.10` 建 venv；挑中的解释器建不出 venv 时自动再降一档。

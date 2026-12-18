@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v7.4.1  ·  全平台
+#  Bot 安装管理器  v7.4.2  ·  全平台
 #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.4.1"
-BUILD="20261218a"
+VERSION="7.4.2"
+BUILD="20261218b"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -754,11 +754,17 @@ clone_repo(){
   die "所有代码源均失败，请检查网络（原有安装未被删除）"
 }
 
+# Termux 没有 /usr/bin/env：给生成的脚本挑一个真能用的 shebang
+bash_shebang(){
+  if [ -n "$PREFIX" ] && [ -x "$PREFIX/bin/bash" ]; then printf '#!%s/bin/bash\n' "$PREFIX"
+  else printf '#!/usr/bin/env bash\n'; fi
+}
+
 write_start(){
   local dir="$HOME/$1" cmd="$2" need_redis="${3:-}" pre="${NODE_PREFIX_LINE:-}"
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 写 start.sh：%s%s\n' "$D" "$cmd" "$O" >&2; return 0; }
   {
-    printf '#!/usr/bin/env bash\n'
+    bash_shebang
     # shellcheck disable=SC2016  # 这段是写进 start.sh 的原文，$0 要保留到目标脚本里再展开
     printf 'cd "$(dirname "$0")" || exit 1\n'
     [ -n "$pre" ] && printf '%s\n' "$pre"
@@ -771,15 +777,15 @@ write_start(){
     printf '%s\n' "$cmd"
   } > "$dir/run.sh"
   chmod +x "$dir/run.sh" 2>/dev/null
-  cat > "$dir/start.sh" <<'EOF'
-#!/usr/bin/env bash
-cd "$(dirname "$0")" || exit 1
-bash ./run.sh
-code=$?
-echo
-echo "★ 程序已退出（退出码 $code）。按回车关闭窗口。"
-read -r _
-EOF
+  {
+    bash_shebang
+    printf 'cd "$(dirname "$0")" || exit 1\n'
+    printf 'bash ./run.sh\n'
+    printf 'code=$?\n'
+    printf 'echo\n'
+    printf 'echo "★ 程序已退出（退出码 $code）。按回车关闭窗口。"\n'
+    printf 'read -r _\n'
+  } > "$dir/start.sh"
   chmod +x "$dir/start.sh" 2>/dev/null
 }
 
@@ -835,6 +841,10 @@ make_venv(){
 
 inst_py(){
   local name="$1" dir="$2" repos="$3" pymax="${4:-}" pyb="" j pyver="" alt="" maxm="" k=0
+  if [ "$OS" = termux ]; then
+    warn "$name 的依赖含 C 扩展（numpy/uvloop/shapely 之类），纯 Termux 往往编译失败"
+    warn "装不上就进 proot-distro 的 Ubuntu：pkg install proot-distro && proot-distro install ubuntu"
+  fi
   need git git
   # 解释器兜底：Debian/Ubuntu/Alpine/RedHat 只有 python3，没有 python 别名
   if command -v python3 >/dev/null 2>&1; then pyb=python3
@@ -1602,7 +1612,7 @@ write_launcher(){
   mkdir -p "$CMDPATH" 2>/dev/null
   local n
   for n in $CMDALIASES; do
-    printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$target" > "$CMDPATH/$n" 2>/dev/null
+    printf '%s\nexec bash "%s" "$@"\n' "$(bash_shebang)" "$target" > "$CMDPATH/$n" 2>/dev/null
     chmod +x "$CMDPATH/$n" 2>/dev/null
   done
   ensure_path_env
@@ -2358,7 +2368,7 @@ else
     printf '%s  本体已备份：%s%s\n' "$D" "$SELFCOPY" "$O"
     mkdir -p "$CMDPATH" 2>/dev/null
     for _n in $CMDALIASES; do
-      printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$SELFCOPY" > "$CMDPATH/$_n" 2>/dev/null
+      printf '%s\nexec bash "%s" "$@"\n' "$(bash_shebang)" "$SELFCOPY" > "$CMDPATH/$_n" 2>/dev/null
       chmod +x "$CMDPATH/$_n" 2>/dev/null
     done
     ensure_path_env
