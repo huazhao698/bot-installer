@@ -1,0 +1,29 @@
+name: rel2
+on:
+  push:
+    paths:
+      - .github/workflows/rel2.yml
+permissions:
+  contents: write
+concurrency:
+  group: rel2
+  cancel-in-progress: false
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: run
+        run: |
+          cp _rel/apply.sh /tmp/a.sh
+          sed -i 's|cd "$(dirname "$0")/.."|cd "$GITHUB_WORKSPACE"|' /tmp/a.sh
+          ok=1
+          ( bash -x /tmp/a.sh ) > /tmp/log 2>&1 || ok=0
+          echo "exit_ok=$ok"
+          if [ "$ok" = "0" ]; then
+            { echo "AUTO-DIAG"; echo "--- log tail ---"; tail -80 /tmp/log; } > _rel/DIAG.txt
+            git add -A _rel/DIAG.txt
+            git -c user.name=diag -c user.email=diag@local commit -q -m "diag" || true
+            git push -q origin HEAD:main || true
+            exit 1
+          fi
