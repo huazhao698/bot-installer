@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.5.2"
-BUILD="20261218i"
+VERSION="7.6.0"
+BUILD="20261218j"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -40,7 +40,7 @@ export PATH="$HOME/.local/bin:$PATH"
 #------------------------------------------------------------
 #  配色：256 色高亮（暗底终端按"提亮"取色），浅底终端自动换深色系
 #  BOTM_THEME=dark|light 强制主题；BOTM_COLOR=1 强制上色
-#  NO_COLOR / BOTM_NOCOLOR=1 / 管道运行 → 纯文本
+#  NO_COLOR / BOTM_NOCOLOR=1 / BOTM_PLAIN=1 / 管道运行 → 纯文本
 #------------------------------------------------------------
 BOTM_THEME="${BOTM_THEME:-}"
 case "$BOTM_THEME" in
@@ -51,7 +51,7 @@ case "$BOTM_THEME" in
      esac ;;
 esac
 _ui_color=0
-if [ -n "${NO_COLOR:-}" ] || [ "${BOTM_NOCOLOR:-0}" = 1 ]; then
+if [ -n "${NO_COLOR:-}" ] || [ "${BOTM_NOCOLOR:-0}" = 1 ] || [ "${BOTM_PLAIN:-0}" = 1 ]; then
   _ui_color=0
 elif [ "${BOTM_COLOR:-0}" = 1 ] || [ -t 1 ] || [ -t 2 ]; then
   _ui_color=1
@@ -60,20 +60,20 @@ _ui_256=0
 case "${TERM:-}" in *256color*|screen*|tmux*|rxvt*|alacritty*|kitty*|foot*) _ui_256=1 ;; esac
 _e=$'\033'
 if [ "$_ui_color" = 0 ]; then
-  C='' G='' Y='' R='' D='' P='' W='' BAR='' CHIP=''
+  C='' G='' Y='' R='' D='' P='' W='' BAR='' CHIP='' SELB=''
 elif [ "$_ui_256" = 1 ]; then
   if [ "$BOTM_THEME" = light ]; then
     C="${_e}[1;38;5;25m";  G="${_e}[1;38;5;28m";  Y="${_e}[1;38;5;130m"; R="${_e}[1;38;5;160m"
     P="${_e}[1;38;5;91m";  D="${_e}[38;5;240m";   W="${_e}[1;38;5;232m"; BAR="${_e}[38;5;31m"
-    CHIP="${_e}[48;5;152m${_e}[38;5;232m"
+    CHIP="${_e}[48;5;152m${_e}[38;5;232m"; SELB="${_e}[48;5;111m"
   else
     C="${_e}[1;38;5;81m";  G="${_e}[1;38;5;114m"; Y="${_e}[1;38;5;222m"; R="${_e}[1;38;5;210m"
     P="${_e}[1;38;5;177m"; D="${_e}[38;5;245m";   W="${_e}[1;38;5;231m"; BAR="${_e}[38;5;67m"
-    CHIP="${_e}[48;5;60m${_e}[1;38;5;231m"
+    CHIP="${_e}[48;5;60m${_e}[1;38;5;231m"; SELB="${_e}[48;5;60m"
   fi
 else
   C="${_e}[1;36m"; G="${_e}[1;32m"; Y="${_e}[1;33m"; R="${_e}[1;31m"
-  P="${_e}[1;35m"; D="${_e}[2m";    W="${_e}[1;37m"; BAR="${_e}[36m"; CHIP="${_e}[7m"
+  P="${_e}[1;35m"; D="${_e}[2m";    W="${_e}[1;37m"; BAR="${_e}[36m"; CHIP="${_e}[7m"; SELB="${_e}[7m"
 fi
 O="${_e}[0m"
 [ "$_ui_color" = 0 ] && O=''
@@ -340,7 +340,13 @@ banner(){
   printf '%s▌%s %s%s%s\n' "$BAR" "$O" "$D" "$sub" "$O" >&2
   printf '%s▌%s\n' "$BAR" "$O" >&2
 }
-cls(){  clear 2>/dev/null >&2 || printf '\033[H\033[2J\033[3J' >&2; }
+#  清屏：只在真终端做（重定向到文件时保持日志干净）
+#  注意别把 stdout 重定向到 stderr，那样会把 clear 的输出一起吞掉
+cls(){
+  [ -t 2 ] || return 0
+  # 输出必须走 stderr：菜单在 $( ) 里渲染，stdout 已被管道接管
+  { clear 2>/dev/null || printf '\033[H\033[2J\033[3J'; } >&2
+}
 
 # macOS 的 sed -i 必须带备份后缀，GNU sed 不能带，这里统一判一次
 if sed --version >/dev/null 2>&1; then SEDI=(sed -i); else SEDI=(sed -i ''); fi
@@ -433,6 +439,147 @@ EOF2
   printf '%s  输入编号回车（直接回车 = 0）%s ' "$Y" "$O" >&2
   local a; read -r a || return 1
   echo "${a:-0}"
+}
+
+#------------------------------------------------------------
+#  键盘选择（TRSS 风格）：↑↓ 移动、Enter 确认、数字直跳、q 退出
+#  非终端（管道 / 重定向 / BOTM_PLAIN=1）自动退回编号输入
+#------------------------------------------------------------
+_sp(){
+  local n="$1"
+  [ "$n" -gt 0 ] 2>/dev/null || return 0
+  printf '%*s' "$n" ''
+}
+_dash(){
+  printf '%s' "$(printf '─%.0s' $(seq 1 "${1:-1}"))"
+}
+#  显示宽度：优先用 wc -L（能正确算中文），不支持时按字节估算
+_uwide(){
+  local s="$1" w bytes ascii
+  w=$(printf '%s' "$s" | wc -L 2>/dev/null | tr -dc '0-9')
+  if [ -n "$w" ]; then printf '%s' "$w"; return; fi
+  bytes=$(printf '%s' "$s" | wc -c)
+  ascii=$(printf '%s' "$s" | LC_ALL=C tr -d '\200-\377' | wc -c)
+  printf '%s' $(( ascii + (bytes - ascii) / 3 * 2 ))
+}
+
+_PB_IDS=(); _PB_NAME=(); _PB_KIND=(); _PB_INST=()
+
+_pb_render(){
+  local idx="$1" i id cur bg rs plain col kind st tw l r tcol w pad
+  cls
+  printf '%s╭%s╮%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
+  t="Bot 安装管理器 v$VERSION"
+  tw=$(_uwide "$t")
+  l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1
+  r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
+  printf '%s│%s%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$(_sp "$l")" "$W" "$t" "$O" "$(_sp "$r")" "$BAR" "$O" >&2
+  t="$OSNAME · 已装 ${PB_NINST:-0} / ${PB_NTOT:-0}"
+  tw=$(_uwide "$t"); l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1
+  r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
+  printf '%s│%s%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$(_sp "$l")" "$D" "$t" "$O" "$(_sp "$r")" "$BAR" "$O" >&2
+  printf '%s├%s┤%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
+  for i in "${!_PB_IDS[@]}"; do
+    id="${_PB_IDS[$i]}"
+    kind="${_PB_KIND[$i]}"
+    #  选中行整行反色：每个分段的复位都用 rs（复位 + 重新上背景），否则底色只铺到第一个分段
+    if [ "$i" = "$idx" ]; then
+      cur="▸"; bg="$SELB"; rs="${O}${bg}"
+    else
+      cur=" "; bg=""; rs="$O"
+    fi
+    if [ "$kind" = "-" ]; then
+      plain="$cur$(printf '%2s' "$id")  ${_PB_NAME[$i]}"
+      col="$cur$P$(printf '%2s' "$id")$rs  $W${_PB_NAME[$i]}$rs"
+    else
+      case "$kind" in
+        node)      tcol="$G" ;;
+        py)        tcol="$Y" ;;
+        go|gobuild) tcol="$C" ;;
+        bin)       tcol="$P" ;;
+        *)         tcol="$D" ;;
+      esac
+      if [ "${_PB_INST[$i]}" = 1 ]; then st="● 已装"; else st=""; fi
+      plain="$cur$(printf '%2s' "$id")  $(printf '%-16s' "${_PB_NAME[$i]}") $(printf '%-7s' "$kind") $st"
+      col="$cur$C$(printf '%2s' "$id")$rs  $W$(printf '%-16s' "${_PB_NAME[$i]}")$rs $tcol$(printf '%-7s' "$kind")$rs $st"
+    fi
+    w=$(_uwide "$plain"); pad=$(( PB_IW - w )); [ "$pad" -lt 0 ] && pad=0
+    printf '%s│%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$bg" "$col" "$(_sp "$pad")" "$O" "$BAR" "$O" >&2
+  done
+  printf '%s├%s┤%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
+  t="↑↓ 选择    Enter 确认    数字直跳    q 退出"
+  tw=$(_uwide "$t")
+  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then
+    t="↑↓ 选  Enter 定  数字跳  q 退"; tw=$(_uwide "$t")
+  fi
+  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then t="↑↓ · Enter · q"; tw=$(_uwide "$t"); fi
+  l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1
+  r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
+  printf '%s│%s%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$(_sp "$l")" "$D" "$t" "$O" "$(_sp "$r")" "$BAR" "$O" >&2
+  printf '%s╰%s╯%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
+}
+
+_pick_tui(){
+  PB_NINST="$1"; PB_NTOT="$2"; shift 2
+  _PB_IDS=(); _PB_NAME=(); _PB_KIND=(); _PB_INST=()
+  local k v n kd dr in
+  while [ $# -gt 1 ]; do
+    k="$1"; v="$2"; shift 2
+    _PB_IDS+=("$k")
+    case "$v" in
+      *"|"*)
+        IFS='|' read -r n kd dr in <<EOF3
+$v
+EOF3
+        in="${in:-0}"
+        _PB_NAME+=("$n"); _PB_KIND+=("$kd"); _PB_INST+=("$in") ;;
+      *)
+        _PB_NAME+=("$v"); _PB_KIND+=("-"); _PB_INST+=("-") ;;
+    esac
+  done
+  local cw
+  cw=$(tput cols 2>/dev/null || echo 80)
+  case "$cw" in ''|*[!0-9]*) cw=80 ;; esac
+  PB_IW=$(( cw - 4 ))
+  [ "$PB_IW" -gt 52 ] && PB_IW=52
+  [ "$PB_IW" -lt 40 ] && PB_IW=40
+  local idx=0 cnt=${#_PB_IDS[@]} key k2 i
+  while :; do
+    _pb_render "$idx"
+    IFS= read -rsn1 key || return 1
+    case "$key" in
+      '') printf '%s\n' "${_PB_IDS[$idx]}"; return 0 ;;
+      $'\x1b')
+        IFS= read -rsn2 -t 1 k2 || k2=""
+        case "$k2" in
+          '[A'|'OA') idx=$(( (idx - 1 + cnt) % cnt )) ;;
+          '[B'|'OB') idx=$(( (idx + 1) % cnt )) ;;
+          '[H'|'OH') idx=0 ;;
+          '[F'|'OF') idx=$(( cnt - 1 )) ;;
+        esac ;;
+      [0-9])
+        for i in "${!_PB_IDS[@]}"; do
+          [ "${_PB_IDS[$i]}" = "$key" ] && { idx="$i"; break; }
+        done ;;
+      k|K) idx=$(( (idx - 1 + cnt) % cnt )) ;;
+      j|J) idx=$(( (idx + 1) % cnt )) ;;
+      q|Q) return 1 ;;
+      *)
+        for i in "${!_PB_IDS[@]}"; do
+          [ "${_PB_IDS[$i]}" = "$key" ] && { idx="$i"; break; }
+        done ;;
+    esac
+  done
+}
+
+#  入口：终端里走键盘选择，其余情况退回编号输入
+pick_bots(){
+  local title="$1" ninst="$2" ntot="$3"; shift 3
+  if [ "${BOTM_PLAIN:-0}" != 1 ] && [ -t 0 ] && [ -t 2 ]; then
+    _pick_tui "$ninst" "$ntot" "$@"
+  else
+    botpick "$title" "$ninst" "$ntot" "$@"
+  fi
 }
 
 msg(){
@@ -2565,7 +2712,7 @@ while true; do
   items+=("c" "环境自检")
   items+=("0" "退出")
 
-  CHOOSE=$(botpick "选择 Bot" "$ninst" "${#BOTS[@]}" "${items[@]}") || exit 0
+  CHOOSE=$(pick_bots "选择 Bot" "$ninst" "${#BOTS[@]}" "${items[@]}") || exit 0
   [ -z "$CHOOSE" ] && continue
 
   case "$CHOOSE" in
