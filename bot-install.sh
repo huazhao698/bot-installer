@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.6.1"
-BUILD="20261218k"
+VERSION="7.6.2"
+BUILD="20261218l"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -525,12 +525,13 @@ _pb_frame(){
   local tail=$(( PB_TOP + ${#_PB_IDS[@]} ))
   printf '\033[%d;1H%s├%s┤%s\n' "$tail" "$BAR" "$PB_DASH" "$O" >&2
   t="↑↓ 选择    Enter 确认    数字直跳    q 退出"
-  #  箭头 ↑↓ 是 3 字节但只占 1 列，量宽度时换成 ASCII 免得算胖
-  tw=$(_cw "${t//↑/x}"); tw=$(_cw "${t//↓/x}")
-  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then
-    t="↑↓ 选  Enter 定  数字跳  q 退"; tw=$(_cw "${t//↑/x}"); tw=$(_cw "${t//↓/x}")
-  fi
-  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then t="↑↓ · Enter · q"; tw=$(_cw "${t//↑/x}"); tw=$(_cw "${t//↓/x}"); fi
+  #  箭头 ↑↓ 是 3 字节但只占 1 列，量宽度前先换成 ASCII（两处都要换，别漏）
+  _fbw(){
+    local x="$1"; x="${x//↑/x}"; x="${x//↓/x}"; _cw "$x"
+  }
+  tw=$(_fbw "$t")
+  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then t="↑↓ 选  Enter 定  数字跳  q 退"; tw=$(_fbw "$t"); fi
+  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then t="↑↓ · Enter · q"; tw=$(_fbw "$t"); fi
   l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1; r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
   printf '%s│%s%*s%s%s%s%*s%s│%s\n' "$BAR" "$O" "$l" '' "$D" "$t" "$O" "$r" '' "$BAR" "$O" >&2
   printf '%s╰%s╯%s\n' "$BAR" "$PB_DASH" "$O" >&2
