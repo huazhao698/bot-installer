@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.4.5"
-BUILD="20261218e"
+VERSION="7.4.6"
+BUILD="20261218f"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -2134,7 +2134,7 @@ proto_check(){
   else
     printf '  Bot 端口 ：%s✘ %s 无响应，Bot 没起或端口被改%s\n' "$R" "$PROTO_API_PORT" "$O"
   fi
-  if pgrep -f "go-cqhttp" >/dev/null 2>&1; then
+  if command -v pgrep >/dev/null 2>&1 && pgrep -x go-cqhttp >/dev/null 2>&1; then
     printf '  go-cqhttp：%s✔ 在运行%s\n' "$G" "$O"
   else
     printf '  go-cqhttp：%s- 未运行（用不到可忽略）%s\n' "$D" "$O"
