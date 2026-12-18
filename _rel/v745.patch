@@ -1,0 +1,122 @@
+diff --git a/README.md b/README.md
+index 428b2b9..73bd1fe 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # bot-installer · QQ Bot 全平台安装管理器
+ 
+-**v7.4.4**（BUILD 20261218d）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
++**v7.4.5**（BUILD 20261218e）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+ 
+ 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
+ 
+@@ -253,6 +253,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二
+ 
+ ## 版本记录
+ 
++- **v7.4.5** 协议端配置纠错（逐项执行暴露）：
++  - **Yunzai 系与 ZeroBot 系同时装好时，`hzab` 里按 p 写出的 `go-cqhttp/config.yml` 只会留正向 6700**，反向 2536 被整段丢掉，结果 TRSS/Miao 收不到任何消息。现在 `servers` 用列表同时写 `ws-reverse`（2536）和 `ws`（6700），只装一边时仍按原来的单写法，三种情况都实测过。
++
+ - **v7.4.4** 提示纠错（逐项实测暴露）：
+   - **依赖装不上时的手动提示说错命令**：原来直接打印包名（Termux 上只显示「手动执行：golang」），现在按系统给出完整命令（`pkg install -y golang` / `apt-get install -y golang` / `brew install go`）。
+   - **pymax 兜底提示**：机器里一个满足上限的解释器都没有时（纯 Termux 只有 python3.12），装 Python 类 Bot 前就直说「继续装很可能失败，建议进 proot-distro 的 Ubuntu」，不再等 pip 编译半小时才炸。
+diff --git a/bot-install.sh b/bot-install.sh
+index bd02bc1..07666cc 100755
+--- a/bot-install.sh
++++ b/bot-install.sh
+@@ -21,8 +21,8 @@
+ #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
+ #============================================================
+ NAME="Bot 安装管理器"
+-VERSION="7.4.4"
+-BUILD="20261218d"
++VERSION="7.4.5"
++BUILD="20261218e"
+ SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
+ 
+ BASE="$HOME/.bots"
+@@ -2000,8 +2000,10 @@ EOF
+ }
+ 
+ proto_gocq(){
+-  local dir="$HOME/go-cqhttp" qq pass cfg zb=0
++  local dir="$HOME/go-cqhttp" qq pass cfg zb=0 yz=0 d
+   [ -d "$HOME/ZeroBot" ] || [ -d "$HOME/ZeroBot-Plugin" ] && zb=1
++  for d in TRSS-Yunzai Miao-Yunzai Yunzai-Bot Adachi-BOT; do [ -d "$HOME/$d" ] && yz=1; done
++  [ "$yz" = 0 ] && [ "$zb" = 0 ] && yz=1   # 一个都没装就按最常见的 Yunzai 反向写
+   [ -d "$dir" ] || { warn "还没装 go-cqhttp，回主菜单选第 8 项"; return 1; }
+   qq="${BOTM_QQ:-}"
+   [ -n "$qq" ] || qq=$(ask "机器人 QQ 号" "机器人 QQ 号（纯数字）：")
+@@ -2011,34 +2013,8 @@ proto_gocq(){
+   cfg="$dir/config.yml"
+   if [ -f "$cfg" ] && ! confirm "覆盖配置" "$cfg 已存在，会覆盖成新的，继续？"; then return 0; fi
+   if [ "$DRYRUN" = 1 ]; then
+-    if [ "$zb" = 1 ]; then
+-      printf '%s  [模拟] 写 %s，正向 WS 服务端 127.0.0.1:6700（ZeroBot 系）%s\n' "$D" "$cfg" "$O" >&2
+-    else
+-      printf '%s  [模拟] 写 %s，反向连 ws://127.0.0.1:%s%s%s\n' "$D" "$cfg" "$PROTO_API_PORT" "$PROTO_API_PATH" "$O" >&2
+-    fi
+-  elif [ "$zb" = 1 ]; then
+-    # ZeroBot / ZeroBot-Plugin 是 WS 客户端，需要 go-cqhttp 起正向 WS 服务端（6700）
+-    cat > "$cfg" <<EOF
+-account:
+-  uin: $qq
+-  password: "$pass"
+-  encrypt: false
+-  status: 0
+-message:
+-  post-format: array
+-output:
+-  log-level: warn
+-  debug: false
+-database:
+-  leveldb:
+-    enable: true
+-servers:
+-  - ws:
+-      host: 127.0.0.1
+-      port: 6700
+-      reconnect-interval: 3000
+-EOF
+-    ok "已写 $cfg（正向 WS 服务端 6700，给 ZeroBot 系连接）"
++    [ "$yz" = 1 ] && printf '%s  [模拟] 写 %s，反向连 ws://127.0.0.1:%s%s%s\n' "$D" "$cfg" "$PROTO_API_PORT" "$PROTO_API_PATH" "$O" >&2
++    [ "$zb" = 1 ] && printf '%s  [模拟] 写 %s，正向 WS 服务端 127.0.0.1:6700（ZeroBot 系）%s\n' "$D" "$cfg" "$O" >&2
+   else
+     cat > "$cfg" <<EOF
+ account:
+@@ -2055,14 +2031,33 @@ database:
+   leveldb:
+     enable: true
+ servers:
++EOF
++    # 两边都装了就同时开：gocq 的 servers 是列表，反向 + 正向可以共存
++    if [ "$yz" = 1 ]; then cat >> "$cfg" <<EOF
+   - ws-reverse:
+       universal: ws://127.0.0.1:$PROTO_API_PORT$PROTO_API_PATH
+       reconnect-interval: 3000
+ EOF
+-    ok "已写 $cfg"
++    fi
++    if [ "$zb" = 1 ]; then cat >> "$cfg" <<EOF
++  - ws:
++      host: 127.0.0.1
++      port: 6700
++      reconnect-interval: 3000
++EOF
++    fi
++    if [ "$yz" = 1 ] && [ "$zb" = 1 ]; then
++      ok "已写 $cfg（反向 $PROTO_API_PORT 给 Yunzai 系 + 正向 6700 给 ZeroBot 系）"
++    elif [ "$zb" = 1 ]; then
++      ok "已写 $cfg（正向 WS 服务端 6700，给 ZeroBot 系连接）"
++    else
++      ok "已写 $cfg"
++    fi
+   fi
+   proto_guide gocq
+-  if [ "$zb" = 1 ]; then
++  if [ "$yz" = 1 ] && [ "$zb" = 1 ]; then
++    msg "下一步" "1) 先启动 Yunzai 系 Bot（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录：反向 2536 与正向 6700 会同时生效\n\n教程：$BASE/协议端-gocq-教程.txt"
++  elif [ "$zb" = 1 ]; then
+     msg "下一步" "1) 先启动 ZeroBot / ZeroBot-Plugin\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录，看到正向 WS 监听 6700 即接上\n\n教程：$BASE/协议端-gocq-教程.txt"
+   else
+     msg "下一步" "1) 先把 Bot 起起来（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录\n\n教程：$BASE/协议端-gocq-教程.txt"
