@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.7.0"
-BUILD="20261218m"
+VERSION="7.7.1"
+BUILD="20261218n"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -259,12 +259,14 @@ pkgname(){   # 通用名 → 本平台包名
 termux_repo_fix(){
   [ "$OS" = termux ] || return 1
   [ "$DRYRUN" = 1 ] && return 1
-  local f="${PREFIX:-}/etc/apt/sources.list" m
+  local f="${PREFIX:-}/etc/apt/sources.list" m rest="$HOME/.bots/sources.keep"
   [ -n "${PREFIX:-}" ] && [ -f "$f" ] || return 1
   cp -f "$f" "$f.bak.hzab" 2>/dev/null || true
+  # 只替换 termux-main 那一行，root-repo / x11-repo 等其它源原样保留
+  grep -v 'termux-main' "$f" >"$rest" 2>/dev/null || : >"$rest"
   warn "Termux 官方源连不上，改用国内镜像（原文件备份到 sources.list.bak.hzab）"
   for m in "https://mirrors.tuna.tsinghua.edu.cn/termux" "https://mirrors.ustc.edu.cn/termux" "https://mirrors.bfsu.edu.cn/termux"; do
-    printf 'deb %s/apt/termux-main stable main\n' "$m" > "$f"
+    { cat "$rest"; printf 'deb %s/apt/termux-main stable main\n' "$m"; } > "$f"
     if pkg update -y >>"$LOG" 2>&1; then
       ok "已切到 ${m#https://}"
       return 0
@@ -388,7 +390,7 @@ detect_env
 #  输出与日志
 #------------------------------------------------------------
 lograw(){ printf '%s\n' "$*" >> "$LOG"; }
-say(){  printf '%s%02d:%02d:%02d%s %s%s%s\n' "$D" "$(date +%H)" "$(date +%M)" "$(date +%S)" "$O" "$W" "$*" "$O"; lograw "[$(date +%H:%M:%S)] $*"; }
+say(){  local t; t=$(date +%H:%M:%S); printf '%s%s%s %s%s%s\n' "$D" "$t" "$O" "$W" "$*" "$O"; lograw "[$t] $*"; }
 ok(){   printf '%s  ✔%s %s%s%s\n' "$G" "$O" "$W" "$*" "$O"; lograw "OK   $*"; }
 warn(){ printf '%s  ▲%s %s%s%s\n' "$Y" "$O" "$Y" "$*" "$O"; lograw "WARN $*"; }
 die(){  printf '\n%s  ✘%s %s%s%s\n\n%s    日志 %s%s\n\n' "$R" "$O" "$W" "$*" "$O" "$D" "$LOG" "$O"; lograw "FAIL $*"; exit 1; }
