@@ -1,0 +1,35 @@
+name: rel
+on:
+  push:
+    paths:
+      - '.github/workflows/rel.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply-patch
+        run: |
+          set -eux
+          base64 -d _rel/v746.b64 > /tmp/p.diff
+          sha256sum /tmp/p.diff
+          git apply -v /tmp/p.diff
+          bash -n bot-install.sh
+          grep -m2 -E '^(VERSION|BUILD)=' bot-install.sh
+          grep -n 'pgrep -x go-cqhttp' bot-install.sh
+          sha256sum bot-install.sh
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y shellcheck
+          shellcheck -S warning bot-install.sh
+      - name: commit-push
+        run: |
+          set -eux
+          git config user.name huazhao698
+          git config user.email 125800177+huazhao698@users.noreply.github.com
+          git rm -q -r _rel
+          git rm -q .github/workflows/rel.yml
+          git add bot-install.sh README.md
+          git commit -m "release: v7.4.6 链路自检不再误报 go-cqhttp 运行状态"
+          git push
