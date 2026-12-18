@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.6.0"
-BUILD="20261218j"
+VERSION="7.6.1"
+BUILD="20261218k"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -280,11 +280,14 @@ pkg_install(){
   done
   [ "${#names[@]}" -gt 0 ] || return 1
   case "$PKG" in
-    pkg)     pkg install -y "${names[@]}" ;;
+    pkg)     #  dpkg 遇到改过的 bash.bashrc / profile 会弹 conffile 交互框，-y 管不到它
+             DEBIAN_FRONTEND=noninteractive pkg install -y -o Dpkg::Options::="--force-confold" "${names[@]}" \
+               || pkg install -y "${names[@]}" ;;
     pacman)  $SUDO pacman -S --noconfirm --needed "${names[@]}" ;;
     apk)     $SUDO apk add "${names[@]}" ;;
     apt|apt-get) $SUDO env DEBIAN_FRONTEND=noninteractive $PKG -o Acquire::ForceIPv4=true \
-                   -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y "${names[@]}" ;;
+                   -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+                   -o Dpkg::Options::="--force-confold" install -y "${names[@]}" ;;
     dnf|yum)     $SUDO $PKG --setopt=timeout=20 --setopt=retries=1 install -y "${names[@]}" ;;
     zypper)      $SUDO $PKG install -y "${names[@]}" ;;
     brew)    brew install "${names[@]}" ;;
@@ -465,58 +468,72 @@ _uwide(){
 
 _PB_IDS=(); _PB_NAME=(); _PB_KIND=(); _PB_INST=()
 
-_pb_render(){
-  local idx="$1" i id cur bg rs plain col kind st tw l r tcol w pad
-  cls
-  printf '%s╭%s╮%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
-  t="Bot 安装管理器 v$VERSION"
-  tw=$(_uwide "$t")
-  l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1
-  r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
-  printf '%s│%s%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$(_sp "$l")" "$W" "$t" "$O" "$(_sp "$r")" "$BAR" "$O" >&2
-  t="$OSNAME · 已装 ${PB_NINST:-0} / ${PB_NTOT:-0}"
-  tw=$(_uwide "$t"); l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1
-  r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
-  printf '%s│%s%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$(_sp "$l")" "$D" "$t" "$O" "$(_sp "$r")" "$BAR" "$O" >&2
-  printf '%s├%s┤%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
-  for i in "${!_PB_IDS[@]}"; do
-    id="${_PB_IDS[$i]}"
-    kind="${_PB_KIND[$i]}"
-    #  选中行整行反色：每个分段的复位都用 rs（复位 + 重新上背景），否则底色只铺到第一个分段
-    if [ "$i" = "$idx" ]; then
-      cur="▸"; bg="$SELB"; rs="${O}${bg}"
-    else
-      cur=" "; bg=""; rs="$O"
-    fi
-    if [ "$kind" = "-" ]; then
-      plain="$cur$(printf '%2s' "$id")  ${_PB_NAME[$i]}"
-      col="$cur$P$(printf '%2s' "$id")$rs  $W${_PB_NAME[$i]}$rs"
-    else
-      case "$kind" in
-        node)      tcol="$G" ;;
-        py)        tcol="$Y" ;;
-        go|gobuild) tcol="$C" ;;
-        bin)       tcol="$P" ;;
-        *)         tcol="$D" ;;
-      esac
-      if [ "${_PB_INST[$i]}" = 1 ]; then st="● 已装"; else st=""; fi
-      plain="$cur$(printf '%2s' "$id")  $(printf '%-16s' "${_PB_NAME[$i]}") $(printf '%-7s' "$kind") $st"
-      col="$cur$C$(printf '%2s' "$id")$rs  $W$(printf '%-16s' "${_PB_NAME[$i]}")$rs $tcol$(printf '%-7s' "$kind")$rs $st"
-    fi
-    w=$(_uwide "$plain"); pad=$(( PB_IW - w )); [ "$pad" -lt 0 ] && pad=0
-    printf '%s│%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$bg" "$col" "$(_sp "$pad")" "$O" "$BAR" "$O" >&2
-  done
-  printf '%s├%s┤%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
-  t="↑↓ 选择    Enter 确认    数字直跳    q 退出"
-  tw=$(_uwide "$t")
-  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then
-    t="↑↓ 选  Enter 定  数字跳  q 退"; tw=$(_uwide "$t")
+#  显示宽度：纯 bash 算，不 fork（wc/tput 在 Android 上每次几十毫秒）
+#  3 字节 UTF-8 汉字占 2 列，所以 width = 字符数 + (字节数 - 字符数) / 2
+_cw(){
+  local s="$1" n b old="${LC_ALL:-}"
+  n=${#s}
+  LC_ALL=C; b=${#s}; LC_ALL="$old"
+  if [ "$n" = "$b" ]; then printf '%s' "$n"; else printf '%s' $(( n + (b - n) / 2 )); fi
+}
+
+_PB_IDS=(); _PB_NAME=(); _PB_KIND=(); _PB_INST=()
+PB_IW=52; PB_DASH=''; PB_TOP=5
+
+#  只重绘一行：光标定位后整行覆盖，不重画整屏（这是"流畅"的关键）
+_pb_put(){
+  local i="$1" sel="$2" id nm kd st tcol bg rs cur line plain w pad
+  id="${_PB_IDS[$i]}"; nm="${_PB_NAME[$i]}"; kd="${_PB_KIND[$i]}"
+  if [ "$sel" = 1 ]; then cur="▸"; bg="$SELB"; rs="$O$SELB"; else cur=" "; bg=""; rs="$O"; fi
+  #  量宽度时用 ASCII 占位：'▸' 是 3 字节但只占 1 列，直接量会多算一格
+  if [ "$kd" = "-" ]; then
+    printf -v plain '%s%2s  %s' "x" "$id" "$nm"
+    printf -v line  '%s%s%2s%s  %s%s%s' "$cur" "$P" "$id" "$rs" "$W" "$nm" "$rs"
+  else
+    case "$kd" in
+      node)      tcol="$G" ;;
+      py)        tcol="$Y" ;;
+      go|gobuild) tcol="$C" ;;
+      bin)       tcol="$P" ;;
+      *)         tcol="$D" ;;
+    esac
+    if [ "${_PB_INST[$i]}" = 1 ]; then st="● 已装"; else st=""; fi
+    printf -v plain '%s%2s  %-16s %-7s %s' "x" "$id" "$nm" "$kd" "$st"
+    printf -v line  '%s%s%2s%s  %s%-16s%s %s%-7s%s %s' \
+      "$cur" "$C" "$id" "$rs" "$W" "$nm" "$rs" "$tcol" "$kd" "$rs" "$st"
   fi
-  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then t="↑↓ · Enter · q"; tw=$(_uwide "$t"); fi
-  l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1
-  r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
-  printf '%s│%s%s%s%s%s%s%s│%s\n' "$BAR" "$O" "$(_sp "$l")" "$D" "$t" "$O" "$(_sp "$r")" "$BAR" "$O" >&2
-  printf '%s╰%s╯%s\n' "$BAR" "$(_dash "$PB_IW")" "$O" >&2
+  w=$(_cw "$plain"); pad=$(( PB_IW - w )); [ "$pad" -lt 0 ] && pad=0
+  printf '\033[%d;1H%s│%s%s%s%*s%s│%s' \
+    $(( PB_TOP + i )) "$BAR" "$O" "$bg" "$line" "$pad" '' "$O" "$BAR" >&2
+}
+
+#  首次整屏：清屏 + 框线，只跑一次
+_pb_frame(){
+  local i t tw l r
+  cls
+  printf -v PB_DASH '%*s' "$PB_IW" ''
+  PB_DASH="${PB_DASH// /─}"
+  printf '%s╭%s╮%s\n' "$BAR" "$PB_DASH" "$O" >&2
+  t="Bot 安装管理器 v$VERSION"; tw=$(_cw "$t")
+  l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1; r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
+  printf '%s│%s%*s%s%s%s%*s%s│%s\n' "$BAR" "$O" "$l" '' "$W" "$t" "$O" "$r" '' "$BAR" "$O" >&2
+  t="$OSNAME · 已装 ${PB_NINST:-0} / ${PB_NTOT:-0}"; tw=$(_cw "$t")
+  l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1; r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
+  printf '%s│%s%*s%s%s%s%*s%s│%s\n' "$BAR" "$O" "$l" '' "$D" "$t" "$O" "$r" '' "$BAR" "$O" >&2
+  printf '%s├%s┤%s\n' "$BAR" "$PB_DASH" "$O" >&2
+  for i in "${!_PB_IDS[@]}"; do _pb_put "$i" 0; done
+  local tail=$(( PB_TOP + ${#_PB_IDS[@]} ))
+  printf '\033[%d;1H%s├%s┤%s\n' "$tail" "$BAR" "$PB_DASH" "$O" >&2
+  t="↑↓ 选择    Enter 确认    数字直跳    q 退出"
+  #  箭头 ↑↓ 是 3 字节但只占 1 列，量宽度时换成 ASCII 免得算胖
+  tw=$(_cw "${t//↑/x}"); tw=$(_cw "${t//↓/x}")
+  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then
+    t="↑↓ 选  Enter 定  数字跳  q 退"; tw=$(_cw "${t//↑/x}"); tw=$(_cw "${t//↓/x}")
+  fi
+  if [ "$tw" -gt $(( PB_IW - 2 )) ]; then t="↑↓ · Enter · q"; tw=$(_cw "${t//↑/x}"); tw=$(_cw "${t//↓/x}"); fi
+  l=$(( (PB_IW - tw) / 2 )); [ "$l" -lt 1 ] && l=1; r=$(( PB_IW - tw - l )); [ "$r" -lt 0 ] && r=0
+  printf '%s│%s%*s%s%s%s%*s%s│%s\n' "$BAR" "$O" "$l" '' "$D" "$t" "$O" "$r" '' "$BAR" "$O" >&2
+  printf '%s╰%s╯%s\n' "$BAR" "$PB_DASH" "$O" >&2
 }
 
 _pick_tui(){
@@ -543,9 +560,11 @@ EOF3
   PB_IW=$(( cw - 4 ))
   [ "$PB_IW" -gt 52 ] && PB_IW=52
   [ "$PB_IW" -lt 40 ] && PB_IW=40
-  local idx=0 cnt=${#_PB_IDS[@]} key k2 i
+  local idx=0 cnt=${#_PB_IDS[@]} key k2 i prev
+  _pb_frame
+  _pb_put 0 1
   while :; do
-    _pb_render "$idx"
+    prev=$idx
     IFS= read -rsn1 key || return 1
     case "$key" in
       '') printf '%s\n' "${_PB_IDS[$idx]}"; return 0 ;;
@@ -569,6 +588,10 @@ EOF3
           [ "${_PB_IDS[$i]}" = "$key" ] && { idx="$i"; break; }
         done ;;
     esac
+    if [ "$idx" != "$prev" ]; then
+      _pb_put "$prev" 0
+      _pb_put "$idx" 1
+    fi
   done
 }
 
