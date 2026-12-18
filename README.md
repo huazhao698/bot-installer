@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.4.2**（BUILD 20261218b）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.4.3**（BUILD 20261218c）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -253,6 +253,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 
 ## 版本记录
 
+- **v7.4.3** 真实安装链路复核补丁：
+  - **pnpm 装好却提示失败**：npm 的全局 prefix 被改过（nvm、手动设置过 `npm config set prefix`、部分 Android 环境）时，`pnpm` 落到 `$(npm prefix -g)/bin` 而该目录不在 PATH，日志里明明 `added 2 packages`，脚本却判失败退出，整套 Yunzai 系直接装不下去。现在会自动把 npm 全局 bin 加进 PATH，并软链一份到命令目录。
+  - **Node 版本提示**：Node 18/20 下装 Yunzai 系会刷 `engines >=22` 告警（@puppeteer/browsers 等 6 个包），不再静默，直接一行说清"告警正常、跑不起来先升级 Node"。
 - **v7.4.2** Termux / ZeroTermux 专项修复（真机级仿真验证：装 Bot → `hzab` 进菜单 → 后台启动 → 收指令回文本全跑通）：
   - **入口命令换 Termux 原生 shebang**：Termux 没有 `/usr/bin/env`，生成的 `hzab` / `botm` / `run.sh` / `start.sh` 原来写 `#!/usr/bin/env bash`，没装 `termux-exec` 时会直接 `bad interpreter`。现在检测到 `$PREFIX` 就写 `#!$PREFIX/bin/bash`，裸 Termux 也能双击即跑。
   - **Python C 扩展前置提醒**：numpy / uvloop / shapely 在纯 Termux（Android libc）下常常编译失败，装 Python 类 Bot 前先提示走 `pkg install proot-distro && proot-distro install ubuntu`，避免卡在 pip 编译半小时。

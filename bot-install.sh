@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.4.2"
-BUILD="20261218b"
+VERSION="7.4.3"
+BUILD="20261218c"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -514,6 +514,16 @@ ensure_pnpm(){
     || ( command -v corepack >/dev/null 2>&1 && corepack enable pnpm >>"$LOG" 2>&1 )
   hash -r
   export PATH="$HOME/.local/bin:$PATH"
+  # npm 自定义 prefix（nvm / 手动改过 prefix / 部分 Android 环境）时，pnpm 会落到
+  # $(npm prefix -g)/bin 而不是 PATH 里的目录，表现为"日志里明明装了却提示没装"
+  if ! command -v pnpm >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+    _gb="$(npm prefix -g 2>/dev/null)/bin"
+    if [ -n "$_gb" ] && [ -x "$_gb/pnpm" ]; then
+      export PATH="$_gb:$PATH"; hash -r
+      ln -sf "$_gb/pnpm" "$CMDPATH/pnpm" 2>/dev/null || true
+      lograw "pnpm 实际安装位置 $_gb（已加入 PATH 并链接到 $CMDPATH）"
+    fi
+  fi
   command -v pnpm >/dev/null 2>&1 || die "pnpm 安装失败，手动执行：npm i -g pnpm"
   ok "pnpm $(pnpm -v 2>/dev/null)"
 }
@@ -566,6 +576,8 @@ ensure_node(){
   cur=$(node_major)
   if [ -n "$cur" ] && [ "$cur" -ge 18 ] 2>/dev/null; then
     ok "Node v$cur 满足要求（≥18）"
+    # Yunzai 系最新依赖里有包声明 engines ≥22（如 @puppeteer/browsers），Node 18/20 会刷 engines 告警
+    [ "$cur" -lt 22 ] && warn "Node v$cur 偏低：部分 Yunzai 依赖声明需 Node ≥22，出现 engines 告警属正常，跑不起来时先升级 Node"
     return 0
   fi
   if [ -n "$cur" ]; then
