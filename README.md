@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.4.4**（BUILD 20261218d）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.4.5**（BUILD 20261218e）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -252,6 +252,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v7.4.5** 协议端配置纠错（逐项执行暴露）：
+  - **Yunzai 系与 ZeroBot 系同时装好时，`hzab` 里按 p 写出的 `go-cqhttp/config.yml` 只会留正向 6700**，反向 2536 被整段丢掉，结果 TRSS/Miao 收不到任何消息。现在 `servers` 用列表同时写 `ws-reverse`（2536）和 `ws`（6700），只装一边时仍按原来的单写法，三种情况都实测过。
 
 - **v7.4.4** 提示纠错（逐项实测暴露）：
   - **依赖装不上时的手动提示说错命令**：原来直接打印包名（Termux 上只显示「手动执行：golang」），现在按系统给出完整命令（`pkg install -y golang` / `apt-get install -y golang` / `brew install go`）。

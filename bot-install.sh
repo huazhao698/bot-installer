@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.4.4"
-BUILD="20261218d"
+VERSION="7.4.5"
+BUILD="20261218e"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -2000,8 +2000,10 @@ EOF
 }
 
 proto_gocq(){
-  local dir="$HOME/go-cqhttp" qq pass cfg zb=0
+  local dir="$HOME/go-cqhttp" qq pass cfg zb=0 yz=0 d
   [ -d "$HOME/ZeroBot" ] || [ -d "$HOME/ZeroBot-Plugin" ] && zb=1
+  for d in TRSS-Yunzai Miao-Yunzai Yunzai-Bot Adachi-BOT; do [ -d "$HOME/$d" ] && yz=1; done
+  [ "$yz" = 0 ] && [ "$zb" = 0 ] && yz=1   # 一个都没装就按最常见的 Yunzai 反向写
   [ -d "$dir" ] || { warn "还没装 go-cqhttp，回主菜单选第 8 项"; return 1; }
   qq="${BOTM_QQ:-}"
   [ -n "$qq" ] || qq=$(ask "机器人 QQ 号" "机器人 QQ 号（纯数字）：")
@@ -2011,34 +2013,8 @@ proto_gocq(){
   cfg="$dir/config.yml"
   if [ -f "$cfg" ] && ! confirm "覆盖配置" "$cfg 已存在，会覆盖成新的，继续？"; then return 0; fi
   if [ "$DRYRUN" = 1 ]; then
-    if [ "$zb" = 1 ]; then
-      printf '%s  [模拟] 写 %s，正向 WS 服务端 127.0.0.1:6700（ZeroBot 系）%s\n' "$D" "$cfg" "$O" >&2
-    else
-      printf '%s  [模拟] 写 %s，反向连 ws://127.0.0.1:%s%s%s\n' "$D" "$cfg" "$PROTO_API_PORT" "$PROTO_API_PATH" "$O" >&2
-    fi
-  elif [ "$zb" = 1 ]; then
-    # ZeroBot / ZeroBot-Plugin 是 WS 客户端，需要 go-cqhttp 起正向 WS 服务端（6700）
-    cat > "$cfg" <<EOF
-account:
-  uin: $qq
-  password: "$pass"
-  encrypt: false
-  status: 0
-message:
-  post-format: array
-output:
-  log-level: warn
-  debug: false
-database:
-  leveldb:
-    enable: true
-servers:
-  - ws:
-      host: 127.0.0.1
-      port: 6700
-      reconnect-interval: 3000
-EOF
-    ok "已写 $cfg（正向 WS 服务端 6700，给 ZeroBot 系连接）"
+    [ "$yz" = 1 ] && printf '%s  [模拟] 写 %s，反向连 ws://127.0.0.1:%s%s%s\n' "$D" "$cfg" "$PROTO_API_PORT" "$PROTO_API_PATH" "$O" >&2
+    [ "$zb" = 1 ] && printf '%s  [模拟] 写 %s，正向 WS 服务端 127.0.0.1:6700（ZeroBot 系）%s\n' "$D" "$cfg" "$O" >&2
   else
     cat > "$cfg" <<EOF
 account:
@@ -2055,14 +2031,33 @@ database:
   leveldb:
     enable: true
 servers:
+EOF
+    # 两边都装了就同时开：gocq 的 servers 是列表，反向 + 正向可以共存
+    if [ "$yz" = 1 ]; then cat >> "$cfg" <<EOF
   - ws-reverse:
       universal: ws://127.0.0.1:$PROTO_API_PORT$PROTO_API_PATH
       reconnect-interval: 3000
 EOF
-    ok "已写 $cfg"
+    fi
+    if [ "$zb" = 1 ]; then cat >> "$cfg" <<EOF
+  - ws:
+      host: 127.0.0.1
+      port: 6700
+      reconnect-interval: 3000
+EOF
+    fi
+    if [ "$yz" = 1 ] && [ "$zb" = 1 ]; then
+      ok "已写 $cfg（反向 $PROTO_API_PORT 给 Yunzai 系 + 正向 6700 给 ZeroBot 系）"
+    elif [ "$zb" = 1 ]; then
+      ok "已写 $cfg（正向 WS 服务端 6700，给 ZeroBot 系连接）"
+    else
+      ok "已写 $cfg"
+    fi
   fi
   proto_guide gocq
-  if [ "$zb" = 1 ]; then
+  if [ "$yz" = 1 ] && [ "$zb" = 1 ]; then
+    msg "下一步" "1) 先启动 Yunzai 系 Bot（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录：反向 2536 与正向 6700 会同时生效\n\n教程：$BASE/协议端-gocq-教程.txt"
+  elif [ "$zb" = 1 ]; then
     msg "下一步" "1) 先启动 ZeroBot / ZeroBot-Plugin\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录，看到正向 WS 监听 6700 即接上\n\n教程：$BASE/协议端-gocq-教程.txt"
   else
     msg "下一步" "1) 先把 Bot 起起来（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录\n\n教程：$BASE/协议端-gocq-教程.txt"
