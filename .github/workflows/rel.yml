@@ -1,0 +1,20 @@
+name: rel
+on:
+  push:
+    paths:
+      - .github/workflows/rel.yml
+permissions:
+  contents: write
+concurrency:
+  group: rel-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply
+        run: |
+          cp _rel/apply.sh /tmp/rel_apply.sh
+          sed -i 's|cd "$(dirname "$0")/.."|cd "$GITHUB_WORKSPACE"|' /tmp/rel_apply.sh
+          bash /tmp/rel_apply.sh
