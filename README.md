@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.6.2**（BUILD 20261218l）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.7.0**（BUILD 20261218m）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -255,6 +255,12 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v7.7.0** 开机先做环境体检，缺什么当场装好再进菜单（跟 TRSS 脚本一个思路）：
+  - **启动即预检**：进来先查 `curl`、`git`，缺的直接用包管理器装上，装好复核一遍再进主菜单，不再等你选完 Bot 才在某一步报「找不到 git」。
+  - **装不上自动修源**：第一次装失败 → 更新索引重试；`pkg update` 也不通时，Termux 下自动切**清华/中科大/北外**三个国内镜像依次试，原 `sources.list` 备份成 `sources.list.bak.hzab`，都不通才提示你跑 `termux-change-repo`。
+  - **按需才装重家伙**：Node / pnpm / redis / go 仍然只在真正要装的那个 Bot 类型里才拉，避免没用的机器被塞一堆东西。
+  - 预检过程写进 `~/.bots/install.log`，出错能回查到底卡在哪个包。
 
 - **v7.6.2** 底部快捷键那行右框线对齐（`↑↓` 只占 1 列，量宽度时两处箭头都换成 ASCII，之前只换了一个，整行少 1 格，右边框会往回缩一格）。
 

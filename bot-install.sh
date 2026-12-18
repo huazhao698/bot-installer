@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.6.2"
-BUILD="20261218l"
+VERSION="7.7.0"
+BUILD="20261218m"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -254,6 +254,27 @@ pkgname(){   # 通用名 → 本平台包名
   esac
 }
 
+#  Termux 自举重建 / 手动换过源之后，官方源常常连不上，这里自动切国内镜像
+#  只在 pkg update 失败时调用，原 sources.list 会备份一份
+termux_repo_fix(){
+  [ "$OS" = termux ] || return 1
+  [ "$DRYRUN" = 1 ] && return 1
+  local f="${PREFIX:-}/etc/apt/sources.list" m
+  [ -n "${PREFIX:-}" ] && [ -f "$f" ] || return 1
+  cp -f "$f" "$f.bak.hzab" 2>/dev/null || true
+  warn "Termux 官方源连不上，改用国内镜像（原文件备份到 sources.list.bak.hzab）"
+  for m in "https://mirrors.tuna.tsinghua.edu.cn/termux" "https://mirrors.ustc.edu.cn/termux" "https://mirrors.bfsu.edu.cn/termux"; do
+    printf 'deb %s/apt/termux-main stable main\n' "$m" > "$f"
+    if pkg update -y >>"$LOG" 2>&1; then
+      ok "已切到 ${m#https://}"
+      return 0
+    fi
+  done
+  [ -f "$f.bak.hzab" ] && cp -f "$f.bak.hzab" "$f"
+  warn "国内镜像也不通；请手动执行 termux-change-repo 选一个就近的源"
+  return 1
+}
+
 pkg_update(){
   case "$PKG" in
     pkg)         pkg update -y ;;
@@ -293,6 +314,41 @@ pkg_install(){
     brew)    brew install "${names[@]}" ;;
     *)       return 2 ;;
   esac
+}
+
+#  环境预检：开机先看基础工具在不在，缺的当场装好，别等选完 Bot 才失败
+preflight(){
+  local t still=() miss=()
+  [ "$DRYRUN" = 1 ] && return 0
+  for t in curl git; do
+    command -v "$t" >/dev/null 2>&1 || miss+=("$t")
+  done
+  if [ "${#miss[@]}" -eq 0 ]; then
+    ok "环境预检：curl / git 就绪"
+    return 0
+  fi
+  printf '%s  环境预检：缺 %s，正在自动安装…%s\n' "$Y" "${miss[*]}" "$O" >&2
+  if [ -z "$PKG" ]; then
+    warn "这台机器没有包管理器，请手动安装：${miss[*]}"
+    return 1
+  fi
+  pkg_install "${miss[@]}" >>"$LOG" 2>&1 || true
+  hash -r
+  for t in "${miss[@]}"; do command -v "$t" >/dev/null 2>&1 || still+=("$t"); done
+  if [ "${#still[@]}" -eq 0 ]; then ok "已自动补齐：${miss[*]}"; return 0; fi
+
+  warn "当前源装不上（${still[*]}），先更新索引再试"
+  if ! pkg_update >>"$LOG" 2>&1; then
+    termux_repo_fix || true
+  fi
+  pkg_install "${still[@]}" >>"$LOG" 2>&1 || true
+  hash -r
+  still=()
+  for t in "${miss[@]}"; do command -v "$t" >/dev/null 2>&1 || still+=("$t"); done
+  if [ "${#still[@]}" -eq 0 ]; then ok "已自动补齐：${miss[*]}"; return 0; fi
+  warn "仍缺：${still[*]}"
+  [ "$OS" = termux ] && warn "Termux 建议先 termux-change-repo 换国内源，再重跑本脚本"
+  return 1
 }
 
 # 二进制资产按平台挑选：[linux-arm64]url;[linux-amd64]url;...
@@ -2719,6 +2775,7 @@ else
 fi
 trim_log
 load_manifest
+[ "$DRYRUN" = 1 ] || preflight
 printf '%s  Bot 安装管理器 v%s%s %s·%s %s%s%s\n' "$D" "$VERSION" "$O" "$D" "$O" "$D" "$OSNAME" "$O"
 printf '%s  清单 %s（%s 项）%s\n' "$D" "$MANIFEST_SRC" "${#BOTS[@]}" "$O"
 [ "$DRYRUN" = 1 ] && warn "模拟模式：只打印命令，不会真的安装"
