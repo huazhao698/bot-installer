@@ -1,0 +1,38 @@
+name: rel9
+
+on:
+  push:
+    paths:
+      - '.github/workflows/rel9.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply payload
+        run: |
+          set -e
+          test "$(sha256sum _rel/x0.b64 | cut -d' ' -f1)" = "6065b6d97a385da2aaa9afda24d9990517cb1a046da08d93149fe5409961ebec"
+          base64 -d _rel/x0.b64 | gzip -d > /tmp/v780.patch
+          git apply --verbose /tmp/v780.patch
+          bash -n bot-install.sh
+          grep -m1 '^VERSION=' bot-install.sh
+      - name: Shellcheck
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y shellcheck >/dev/null
+          shellcheck -S warning bot-install.sh
+      - name: Commit
+        run: |
+          set -e
+          git config user.name huazhao698
+          git config user.email 125800177+huazhao698@users.noreply.github.com
+          git rm -r -q _rel
+          git rm -q .github/workflows/rel9.yml
+          git add -A
+          git commit -m "release: v7.8.0 启动测速换源 + 下载低速即断可续传"
+          git push
