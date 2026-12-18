@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.5.1"
-BUILD="20261218h"
+VERSION="7.5.2"
+BUILD="20261218i"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -373,6 +373,64 @@ menu(){
     esac
   done
   printf '\n%s  输入编号回车（直接回车 = 0）%s ' "$Y" "$O" >&2
+  local a; read -r a || return 1
+  echo "${a:-0}"
+}
+
+#   Bot 选择页：带类型徽标、已装状态、列对齐（窄屏也能对齐）
+#   参数：标题  已装数  id  名称|类型|目录|已装  ...
+botpick(){
+  local title="$1" ninst="$2" ntot="$3"; shift 3
+  local k v name kind dir inst seen_l=0 tcol
+  cls
+  banner
+  printf '%s▌%s %s%s%s\n' "$BAR" "$O" "$P" "$title" "$O" >&2
+  printf '%s▌%s  %s已装 %s / %s%s\n' "$BAR" "$O" "$D" "$ninst" "$ntot" "$O" >&2
+  printf '%s▌%s\n' "$BAR" "$O" >&2
+  printf '  %s%2s  %-16s %-6s%s%s\n' "$D" "#" "NAME" "TYPE" "STATUS" "$O" >&2
+  printf '  %s───────────────────────────────────%s\n' "$D" "$O" >&2
+  while [ $# -gt 1 ]; do
+    k="$1"; v="$2"; shift 2
+    case "$k" in
+      0) if [ "$seen_l" = 0 ]; then
+           printf '\n  %s── 更多 ──%s\n' "$D" "$O" >&2; seen_l=1
+         fi
+         printf '  %s%2s%s  %s%s%s\n' "$P" "$k" "$O" "$D" "$v" "$O" >&2 ;;
+      [0-9]|[0-9][0-9])
+        IFS='|' read -r name kind dir inst <<EOF2
+$v
+EOF2
+        case "$kind" in
+          node)    tcol="$G" ;;
+          py)      tcol="$Y" ;;
+          go)      tcol="$C" ;;
+          gobuild) tcol="$P" ;;
+          bin)     tcol="$P" ;;
+          *)       tcol="$D" ;;
+        esac
+        if [ "$inst" = 1 ]; then
+          printf '  %s%2s%s  %s%-16s%s %s%-6s%s %s● 已装 %s\n' \
+            "$C" "$k" "$O" "$W" "$name" "$O" "$tcol" "$kind" "$O" "$CHIP" "$O" >&2
+        else
+          printf '  %s%2s%s  %s%-16s%s %s%-6s%s %s—%s\n' \
+            "$C" "$k" "$O" "$W" "$name" "$O" "$tcol" "$kind" "$O" "$D" "$O" >&2
+        fi ;;
+      *)
+        if [ "$seen_l" = 0 ]; then
+          printf '\n  %s── 更多 ──%s\n' "$D" "$O" >&2; seen_l=1
+        fi
+        printf '  %s%2s%s  %s%s%s\n' "$P" "$k" "$O" "$D" "$v" "$O" >&2 ;;
+    esac
+  done
+  local cw
+  cw=$(tput cols 2>/dev/null || echo 80)
+  case "$cw" in ''|*[!0-9]*) cw=80 ;; esac
+  if [ "$cw" -ge 60 ]; then
+    printf '\n%s  类型：node 云崽系 · py Python · go Go · bin 预编译%s\n' "$D" "$O" >&2
+  else
+    printf '\n%s  类型说明看 l（清单）%s\n' "$D" "$O" >&2
+  fi
+  printf '%s  输入编号回车（直接回车 = 0）%s ' "$Y" "$O" >&2
   local a; read -r a || return 1
   echo "${a:-0}"
 }
@@ -2495,11 +2553,11 @@ printf '%s  清单 %s（%s 项）%s\n' "$D" "$MANIFEST_SRC" "${#BOTS[@]}" "$O"
 [ "$DRYRUN" = 1 ] && warn "模拟模式：只打印命令，不会真的安装"
 
 while true; do
-  items=()
+  items=(); ninst=0
   for l in "${BOTS[@]}"; do
-    id=$(f "$l" 1); nm=$(f "$l" 2); dr=$(f "$l" 4)
-    mark=""; [ -d "$HOME/$dr" ] && mark="|已装"
-    items+=("$id" "$nm$mark")
+    id=$(f "$l" 1); nm=$(f "$l" 2); dr=$(f "$l" 4); kd=$(f "$l" 3)
+    inst=0; [ -d "$HOME/$dr" ] && { inst=1; ninst=$((ninst+1)); }
+    items+=("$id" "$nm|$kd|$dr|$inst")
   done
   items+=("p" "协议端管理（接 QQ / 多平台）")
   items+=("l" "查看 Bot 清单（含地址与类型）")
@@ -2507,7 +2565,7 @@ while true; do
   items+=("c" "环境自检")
   items+=("0" "退出")
 
-  CHOOSE=$(menu "选择 Bot" "先选一个 Bot，装完再从同一菜单进入管理\n类型说明可直接看 --list" "${items[@]}") || exit 0
+  CHOOSE=$(botpick "选择 Bot" "$ninst" "${#BOTS[@]}" "${items[@]}") || exit 0
   [ -z "$CHOOSE" ] && continue
 
   case "$CHOOSE" in
