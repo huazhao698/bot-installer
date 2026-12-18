@@ -1,0 +1,36 @@
+name: rel
+on:
+  push:
+    paths:
+      - '.github/workflows/rel2.yml'
+permissions:
+  contents: write
+jobs:
+  rel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply patch
+        run: |
+          set -e
+          base64 -d _rel/v751.patch.gz.b64 | gzip -d > /tmp/p.patch
+          git apply --verbose /tmp/p.patch
+          bash -n bot-install.sh
+          grep -q 'VERSION="7.5.1"' bot-install.sh
+          grep -q 'v7.5.1' README.md
+      - name: shellcheck
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -S warning bot-install.sh
+      - name: commit
+        run: |
+          set -e
+          git config user.name huazhao698
+          git config user.email huazhao698@users.noreply.github.com
+          git rm -r -q _rel
+          git rm -q .github/workflows/rel2.yml
+          git add bot-install.sh README.md
+          git commit -m "release: v7.5.1 后台启动不再假报成功"
+          git push
