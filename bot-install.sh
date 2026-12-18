@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.4.6"
-BUILD="20261218f"
+VERSION="7.5.0"
+BUILD="20261218g"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -37,7 +37,46 @@ DRYRUN="${DRYRUN:-0}"
 AUTO="${BOTM_AUTO:-0}"
 export PATH="$HOME/.local/bin:$PATH"
 
-R=$'\033[1;31m'; G=$'\033[1;32m'; Y=$'\033[1;33m'; C=$'\033[1;36m'; D=$'\033[2m'; O=$'\033[0m'
+#------------------------------------------------------------
+#  配色：256 色高亮（暗底终端按"提亮"取色），浅底终端自动换深色系
+#  BOTM_THEME=dark|light 强制主题；BOTM_COLOR=1 强制上色
+#  NO_COLOR / BOTM_NOCOLOR=1 / 管道运行 → 纯文本
+#------------------------------------------------------------
+BOTM_THEME="${BOTM_THEME:-}"
+case "$BOTM_THEME" in
+  dark|light) ;;
+  *) case "${COLORFGBG##*;}" in
+       ''|*[!0-9]*) BOTM_THEME=dark ;;
+       *) if [ "${COLORFGBG##*;}" -ge 8 ] 2>/dev/null; then BOTM_THEME=light; else BOTM_THEME=dark; fi ;;
+     esac ;;
+esac
+_ui_color=0
+if [ -n "${NO_COLOR:-}" ] || [ "${BOTM_NOCOLOR:-0}" = 1 ]; then
+  _ui_color=0
+elif [ "${BOTM_COLOR:-0}" = 1 ] || [ -t 1 ] || [ -t 2 ]; then
+  _ui_color=1
+fi
+_ui_256=0
+case "${TERM:-}" in *256color*|screen*|tmux*|rxvt*|alacritty*|kitty*|foot*) _ui_256=1 ;; esac
+_e=$'\033'
+if [ "$_ui_color" = 0 ]; then
+  C='' G='' Y='' R='' D='' P='' W='' BAR='' CHIP=''
+elif [ "$_ui_256" = 1 ]; then
+  if [ "$BOTM_THEME" = light ]; then
+    C="${_e}[1;38;5;25m";  G="${_e}[1;38;5;28m";  Y="${_e}[1;38;5;130m"; R="${_e}[1;38;5;160m"
+    P="${_e}[1;38;5;91m";  D="${_e}[38;5;240m";   W="${_e}[1;38;5;232m"; BAR="${_e}[38;5;31m"
+    CHIP="${_e}[48;5;152m${_e}[38;5;232m"
+  else
+    C="${_e}[1;38;5;81m";  G="${_e}[1;38;5;114m"; Y="${_e}[1;38;5;222m"; R="${_e}[1;38;5;210m"
+    P="${_e}[1;38;5;177m"; D="${_e}[38;5;245m";   W="${_e}[1;38;5;231m"; BAR="${_e}[38;5;67m"
+    CHIP="${_e}[48;5;60m${_e}[1;38;5;231m"
+  fi
+else
+  C="${_e}[1;36m"; G="${_e}[1;32m"; Y="${_e}[1;33m"; R="${_e}[1;31m"
+  P="${_e}[1;35m"; D="${_e}[2m";    W="${_e}[1;37m"; BAR="${_e}[36m"; CHIP="${_e}[7m"
+fi
+O="${_e}[0m"
+[ "$_ui_color" = 0 ] && O=''
 
 mkdir -p "$BASE"
 
@@ -290,10 +329,17 @@ detect_env
 #  输出与日志
 #------------------------------------------------------------
 lograw(){ printf '%s\n' "$*" >> "$LOG"; }
-say(){  printf '%s[%s]%s %s\n' "$C" "$(date +%H:%M:%S)" "$O" "$*"; lograw "[$(date +%H:%M:%S)] $*"; }
-ok(){   printf '%s  ✔ %s%s\n' "$G" "$*" "$O"; lograw "OK   $*"; }
-warn(){ printf '%s  ! %s%s\n' "$Y" "$*" "$O"; lograw "WARN $*"; }
-die(){  printf '\n%s  ✘ %s%s\n\n  日志：%s\n\n' "$R" "$*" "$O" "$LOG"; lograw "FAIL $*"; exit 1; }
+say(){  printf '%s%02d:%02d:%02d%s %s%s%s\n' "$D" "$(date +%H)" "$(date +%M)" "$(date +%S)" "$O" "$W" "$*" "$O"; lograw "[$(date +%H:%M:%S)] $*"; }
+ok(){   printf '%s  ✔%s %s%s%s\n' "$G" "$O" "$W" "$*" "$O"; lograw "OK   $*"; }
+warn(){ printf '%s  ▲%s %s%s%s\n' "$Y" "$O" "$Y" "$*" "$O"; lograw "WARN $*"; }
+die(){  printf '\n%s  ✘%s %s%s%s\n\n%s    日志 %s%s\n\n' "$R" "$O" "$W" "$*" "$O" "$D" "$LOG" "$O"; lograw "FAIL $*"; exit 1; }
+# 顶部标识块：左侧竖条 + 品牌行 + 环境行，没有右边框，中文/emoji 不会撑歪
+banner(){
+  local sub="${1:-$OSNAME · $ARCH · 包管理 ${PKG:-无}}"
+  printf '\n%s▌%s %s%s%s  %s%s%s\n' "$BAR" "$O" "$W" "$NAME" "$O" "$P" "v$VERSION" "$O" >&2
+  printf '%s▌%s %s%s%s\n' "$BAR" "$O" "$D" "$sub" "$O" >&2
+  printf '%s▌%s\n' "$BAR" "$O" >&2
+}
 cls(){  clear 2>/dev/null >&2 || printf '\033[H\033[2J\033[3J' >&2; }
 
 # macOS 的 sed -i 必须带备份后缀，GNU sed 不能带，这里统一判一次
@@ -304,38 +350,57 @@ if sed --version >/dev/null 2>&1; then SEDI=(sed -i); else SEDI=(sed -i ''); fi
 #------------------------------------------------------------
 menu(){
   local title="$1" text="$2"; shift 2
+  local k v seen_l=0
   cls
-  printf '\n%s%s v%s%s   %s%s%s\n' "$C" "$NAME" "$VERSION" "$O" "$Y" "$title" "$O" >&2
-  printf '%s──────────────────────────────────────%s\n\n' "$D" "$O" >&2
-  [ -n "$text" ] && printf '%b\n\n' "$text" >&2
-  while [ $# -gt 1 ]; do printf '  %s%2s%s)  %s\n' "$G" "$1" "$O" "$2" >&2; shift 2; done
-  printf '\n%s  输入编号回车（直接回车 = 0）: %s' "$Y" "$O" >&2
+  banner
+  printf '%s▌%s %s%s%s\n' "$BAR" "$O" "$P" "$title" "$O" >&2
+  printf '%s▌%s\n' "$BAR" "$O" >&2
+  [ -n "$text" ] && printf '%b\n' "$text" | sed 's/^/  /' >&2
+  printf '\n' >&2
+  while [ $# -gt 1 ]; do
+    k="$1"; v="$2"; shift 2
+    case "$k" in
+      [0-9]|[0-9][0-9])
+        case "$v" in
+          *"|已装") printf '  %s%2s%s  %s%s%s  %s● 已装%s\n' "$C" "$k" "$O" "$W" "${v%|已装}" "$O" "$CHIP" "$O" >&2 ;;
+          *)             printf '  %s%2s%s  %s%s%s\n' "$C" "$k" "$O" "$W" "$v" "$O" >&2 ;;
+        esac ;;
+      *)
+        if [ "$seen_l" = 0 ]; then
+          printf '\n  %s── 更多 ──%s\n' "$D" "$O" >&2; seen_l=1
+        fi
+        printf '  %s%2s%s  %s%s%s\n' "$P" "$k" "$O" "$D" "$v" "$O" >&2 ;;
+    esac
+  done
+  printf '\n%s  输入编号回车（直接回车 = 0）%s ' "$Y" "$O" >&2
   local a; read -r a || return 1
   echo "${a:-0}"
 }
 
 msg(){
-  printf '\n%s── %s ──%s\n%b\n' "$C" "$1" "$O" "$2" >&2
+  printf '\n%s▌%s %s%s%s\n' "$BAR" "$O" "$P" "$1" "$O" >&2
+  printf '%b\n' "$2" | sed 's/^/  /' >&2
   [ "$AUTO" = 1 ] && return 0
-  printf '\n%s  按回车继续…%s' "$Y" "$O" >&2
+  printf '\n%s  按回车继续…%s' "$D" "$O" >&2
   read -r _
 }
 
 confirm(){
   local a
-  printf '\n%s── %s ──%s\n%b\n\n' "$C" "$1" "$O" "$2" >&2
+  printf '\n%s▌%s %s%s%s\n' "$BAR" "$O" "$W" "$1" "$O" >&2
+  printf '%b\n' "$2" | sed 's/^/  /' >&2
   if [ "$AUTO" = 1 ]; then
-    printf '%s  自动模式：已确认%s\n' "$D" "$O" >&2
+    printf '\n%s  自动模式：已确认%s\n' "$D" "$O" >&2
     return 0
   fi
-  printf '%s  继续请输 y，其它键跳过: %s' "$Y" "$O" >&2
+  printf '\n%s  继续请输 y，其它键跳过%s ' "$Y" "$O" >&2
   read -r a
   [ "$a" = "y" ] || [ "$a" = "Y" ]
 }
 
 ask(){
   local a
-  printf '\n%b\n%s  输入后回车: %s' "$2" "$Y" "$O" >&2
+  printf '\n%s▸%s %b\n%s  输入后回车%s ' "$BAR" "$O" "$2" "$Y" "$O" >&2
   read -r a || return 1
   echo "$a"
 }
@@ -343,18 +408,25 @@ ask(){
 #------------------------------------------------------------
 #  执行封装：统一走日志，DRYRUN 下只打印
 #------------------------------------------------------------
+STEPI=0
 step(){
   local t="$1"; shift
-  local cmdstr
+  local cmdstr t0 dt rc
   cmdstr=$(printf '%s ' "$@")
-  printf '\n%s▶ %s%s\n' "$C" "$t" "$O" >&2
+  STEPI=$((STEPI+1))
+  printf '\n%s  ▶ %s%02d%s  %s%s%s\n' "$C" "$D" "$STEPI" "$O" "$W" "$t" "$O" >&2
   lograw "\$ $cmdstr"
   if [ "$DRYRUN" = 1 ]; then
-    printf '%s   [模拟] %s%s\n' "$D" "$cmdstr" "$O" >&2
+    printf '%s       [模拟] %s%s\n' "$D" "$cmdstr" "$O" >&2
     return 0
   fi
+  t0=$SECONDS
   "$@" 2>&1 | tee -a "$LOG"
-  return "${PIPESTATUS[0]}"
+  rc=${PIPESTATUS[0]}
+  dt=$((SECONDS-t0))
+  if [ "$rc" = 0 ]; then printf '%s       ✔ %ss%s\n' "$D" "$dt" "$O" >&2
+  else printf '%s       ✘ %ss%s\n' "$R" "$dt" "$O" >&2; fi
+  return "$rc"
 }
 
 #------------------------------------------------------------
@@ -2167,9 +2239,13 @@ proto_menu(){
 #  环境自检
 #------------------------------------------------------------
 do_check(){
+  local _mode
   cls
-  printf '\n%s环境自检%s\n\n' "$C" "$O"
-  printf '  界面模式 ：%s\n' "纯文本"
+  banner "环境自检 · $OSNAME"
+  if [ "$_ui_color" = 0 ]; then _mode="纯文本（管道 / NO_COLOR）"
+  elif [ "$_ui_256" = 1 ]; then _mode="256 色 · $BOTM_THEME 主题"
+  else _mode="16 色 · $BOTM_THEME 主题"; fi
+  printf '  界面模式 ：%s\n' "$_mode"
   printf '  系统     ：%s\n' "$OSNAME"
   printf '  架构     ：%s（%s）\n' "$ARCH_RAW" "$ARCH"
   printf '  包管理器 ：%s\n' "${PKG:-无}"
@@ -2210,14 +2286,19 @@ do_check(){
 #  列表
 #------------------------------------------------------------
 do_list(){
-  printf '\n%s%s v%s%s\n\n' "$C" "$NAME" "$VERSION" "$O"
   local l id nm kd dr nt mark
+  banner "Bot 清单 · 共 ${#BOTS[@]} 项"
+  printf '  %s%-3s %-16s %-6s %-18s%s\n' "$D" "ID" "NAME" "TYPE" "DIR" "$O" >&2
+  printf '  %s──────────────────────────────────────────────%s\n' "$D" "$O" >&2
   for l in "${BOTS[@]}"; do
     id=$(f "$l" 1); nm=$(f "$l" 2); kd=$(f "$l" 3); dr=$(f "$l" 4); nt=$(f "$l" 7)
-    mark=""; [ -d "$HOME/$dr" ] && mark="${G}[已安装]${O}"
-    printf '%s%s%s) %s%s%s   %s(%s / ~%s)%s %s\n' "$G" "$id" "$O" "$C" "$nm" "$O" "$D" "$kd" "$dr" "$O" "$mark"
-    printf '     %s\n\n' "$nt"
+    mark=" "
+    [ -d "$HOME/$dr" ] && mark="${CHIP} ● 已装 ${O}"
+    printf '  %s%-3s%s %s%-16s%s %s%-6s%s %s%-18s%s %s\n' \
+      "$C" "$id" "$O" "$W" "$nm" "$O" "$P" "$kd" "$O" "$D" "~$dr" "$O" "$mark" >&2
+    printf '      %s%s%s\n\n' "$D" "$nt" "$O" >&2
   done
+  printf '%s  ── 装好后敲 hzab 回车即可回来%s\n' "$D" "$O" >&2
 }
 
 #------------------------------------------------------------
@@ -2367,6 +2448,10 @@ case "${1:-}" in
     printf '  bash %s --uninstall 8           删除指定 Bot（含目录）\n' "$(basename "$0")"
     printf '  DRYRUN=1 bash %s                只打印命令，不真的执行\n\n' "$(basename "$0")"
     exit 0 ;;
+  -*)
+    printf '%s  未知参数：%s%s\n' "$R" "$1" "$O" >&2
+    printf '%s  用 --help 看用法%s\n' "$D" "$O" >&2
+    exit 2 ;;
 esac
 
 if [ "$OS" = unknown ]; then
@@ -2400,15 +2485,15 @@ else
 fi
 trim_log
 load_manifest
-printf '%s  系统：%s · %s · 包管理 %s%s\n' "$D" "$OSNAME" "$ARCH" "${PKG:-无}" "$O"
-printf '%s  清单来源：%s（%s 项）%s\n' "$D" "$MANIFEST_SRC" "${#BOTS[@]}" "$O"
+printf '%s  Bot 安装管理器 v%s%s %s·%s %s%s%s\n' "$D" "$VERSION" "$O" "$D" "$O" "$D" "$OSNAME" "$O"
+printf '%s  清单 %s（%s 项）%s\n' "$D" "$MANIFEST_SRC" "${#BOTS[@]}" "$O"
 [ "$DRYRUN" = 1 ] && warn "模拟模式：只打印命令，不会真的安装"
 
 while true; do
   items=()
   for l in "${BOTS[@]}"; do
     id=$(f "$l" 1); nm=$(f "$l" 2); dr=$(f "$l" 4)
-    mark=""; [ -d "$HOME/$dr" ] && mark="  [已安装]"
+    mark=""; [ -d "$HOME/$dr" ] && mark="|已装"
     items+=("$id" "$nm$mark")
   done
   items+=("p" "协议端管理（接 QQ / 多平台）")
