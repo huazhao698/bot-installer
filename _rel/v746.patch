@@ -1,0 +1,46 @@
+diff --git a/README.md b/README.md
+index 73bd1fe..126ce88 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # bot-installer · QQ Bot 全平台安装管理器
+ 
+-**v7.4.5**（BUILD 20261218e）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
++**v7.4.6**（BUILD 20261218f）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+ 
+ 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
+ 
+@@ -253,6 +253,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二
+ 
+ ## 版本记录
+ 
++- **v7.4.6** 自检误报（逐项执行暴露）：
++  - **`p` → 链路自检里的「go-cqhttp 在运行」会误报**：原来用 `pgrep -f go-cqhttp`，任何命令行里带这个字符串的进程（连你自己的 `grep go-cqhttp`、看日志的终端）都会让它显示「在运行」。现在改成 `pgrep -x`（精确进程名），没有 `pgrep` 的机器直接按「未运行」处理，不再骗人。
++
+ - **v7.4.5** 协议端配置纠错（逐项执行暴露）：
+   - **Yunzai 系与 ZeroBot 系同时装好时，`hzab` 里按 p 写出的 `go-cqhttp/config.yml` 只会留正向 6700**，反向 2536 被整段丢掉，结果 TRSS/Miao 收不到任何消息。现在 `servers` 用列表同时写 `ws-reverse`（2536）和 `ws`（6700），只装一边时仍按原来的单写法，三种情况都实测过。
+ 
+diff --git a/bot-install.sh b/bot-install.sh
+index 07666cc..03a9e8b 100755
+--- a/bot-install.sh
++++ b/bot-install.sh
+@@ -21,8 +21,8 @@
+ #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
+ #============================================================
+ NAME="Bot 安装管理器"
+-VERSION="7.4.5"
+-BUILD="20261218e"
++VERSION="7.4.6"
++BUILD="20261218f"
+ SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
+ 
+ BASE="$HOME/.bots"
+@@ -2134,7 +2134,7 @@ proto_check(){
+     printf '  Bot 端口 ：%s✘ %s 无响应，Bot 没起或端口被改%s\n' "$R" "$PROTO_API_PORT" "$O"
+   fi
+ 
+-  if pgrep -f "go-cqhttp" >/dev/null 2>&1; then
++  if command -v pgrep >/dev/null 2>&1 && pgrep -x go-cqhttp >/dev/null 2>&1; then
+     printf '  go-cqhttp：%s✔ 在运行%s\n' "$G" "$O"
+   else
+     printf '  go-cqhttp：%s- 未运行（用不到可忽略）%s\n' "$D" "$O"
