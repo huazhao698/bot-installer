@@ -4,15 +4,18 @@
 # Android(Termux/ZeroTermux) / Linux / macOS / Windows(MSYS2) / WSL
 # 作用：把主脚本 bot-install.sh 取到本地再执行（不 curl|bash，避免吃 stdin）
 # 用法：
-#   bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
+#   bash <(curl -fsSL https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh)
 #   curl -fsSLO .../install.sh && bash install.sh
 #============================================
 BASE_URL="https://raw.githubusercontent.com/huazhao698/bot-installer/main"
 TS=$(date +%s)
+# raw.githubusercontent 在部分国内线路会被 RST（curl: (35) Connection reset），
+# 所以入口一律多源轮询：raw → gh-proxy → jsDelivr(cdn/gcore)。顺序按实测可用性排。
 URLS=(
   "$BASE_URL/bot-install.sh?t=$TS"
+  "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
   "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
-  "https://ghproxy.net/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
+  "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
 )
 DEST_DIR="$HOME/.bots"
 TMP="$DEST_DIR/installer.sh"
@@ -20,7 +23,8 @@ mkdir -p "$DEST_DIR" 2>/dev/null || { echo "无法创建 $DEST_DIR"; exit 1; }
 
 fetch(){   # fetch <url> <out>
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 8 --max-time 60 -o "$2" "$1" 2>/dev/null
+    curl -fsSL --connect-timeout 6 --max-time 90 --retry 1 \
+         --speed-limit 2048 --speed-time 10 -o "$2" "$1" 2>/dev/null
   elif command -v wget >/dev/null 2>&1; then
     wget -q -T 60 -O "$2" "$1" 2>/dev/null
   else

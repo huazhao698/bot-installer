@@ -8,7 +8,7 @@ BASE_URL="https://raw.githubusercontent.com/huazhao698/bot-installer/main"
 DEST="$HOME/.bots/installer.sh"
 
 get(){
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 8 --max-time 60 -o "$2" "$1" 2>/dev/null
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 6 --max-time 90 --speed-limit 2048 --speed-time 10 -o "$2" "$1" 2>/dev/null
   elif command -v wget >/dev/null 2>&1; then wget -q -T 60 -O "$2" "$1" 2>/dev/null
   else return 127; fi
 }
@@ -21,8 +21,9 @@ fi
 mkdir -p "$HOME/.bots" 2>/dev/null
 for u in \
   "$BASE_URL/bot-install.sh?t=$(date +%s)" \
+  "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh" \
   "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh" \
-  "https://ghproxy.net/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
+  "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
 do
   if get "$u" "$DEST.tmp" && [ "$(wc -c < "$DEST.tmp" 2>/dev/null | tr -d ' ')" -gt 10000 ] \
      && bash -n "$DEST.tmp" 2>/dev/null; then

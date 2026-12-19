@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.8.0**（BUILD 20261218p）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v7.9.0**（BUILD 20261219a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -255,6 +255,13 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v7.9.0** 入口不再依赖 `raw.githubusercontent.com`（部分线路直接被 RST，报 `curl: (35) Connection reset`）：
+  - 安装入口、清单 `bots.conf`、自更新、二进制下载全部改成多源轮询：`raw → gh-proxy.com → cdn.jsdelivr.net → gcore.jsdelivr.net`，任一通就行。
+  - 每次尝试限 6 秒连接 + 低于 2 KB/s 撑不过 10 秒即换下一个，不再在死镜像上耗半分钟。
+  - raw 地址还会自动改写成语义等价的 jsDelivr 形式（`.../gh/用户/仓库@分支/路径`）再试一遍。
+  - 清掉实测已失效的镜像（ghproxy.net、ghfast.top、hub/raw.gitmirror.com、ghp.ci），少走弯路。
+  - 手机端推荐入口：`bash <(curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)`，走不通再换 `https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh`。
 
 - **v7.8.0** 专治"下载慢、卡住、自己断"：
   - **开机先测速换源**：Termux 官方源在国内常年只有十几 KB/s（实测 11 KB/s，镜像 57 KB/s），脚本启动先给清华/中科大/北外/官方各测一次速度，当前源慢到 70% 以下就直接换，原 `sources.list` 备份、`pkg update` 校验不过自动还原。不想让它动源就 `BOTM_NOMIRROR=1`。

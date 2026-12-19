@@ -21,8 +21,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.8.0"
-BUILD="20261218p"
+VERSION="7.9.0"
+BUILD="20261219a"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -797,8 +797,9 @@ DEFAULT_BOTS=(
 #------------------------------------------------------------
 MANIFEST_URLS=(
 "https://raw.githubusercontent.com/huazhao698/bot-installer/main/bots.conf"
+"https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bots.conf"
 "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bots.conf"
-"https://ghproxy.net/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bots.conf"
+"https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bots.conf"
 )
 MANIFEST_CACHE="$BASE/bots.conf"
 MANIFEST_SRC=""
@@ -975,15 +976,29 @@ dl(){
     https://github.com/*|https://raw.githubusercontent.com/*) ;;
     *) return 1 ;;
   esac
-  # 镜像不止一个：单个代理常年挂，实测 ghproxy.net 会直接断流，gh-proxy.com / ghfast.top 还能用
-  for m in "https://ghproxy.net/" "https://gh-proxy.com/" "https://ghfast.top/"; do
-    warn "直连失败，走镜像重试：${m#https://}"
-    if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
-         --speed-limit 3072 --speed-time 12 -C - --progress-bar \
-         -o "$dest" "$m$src" 2>/dev/null && [ -s "$dest" ]; then
-      return 0
-    fi
-  done
+  # 实测 ghproxy.net / ghfast.top / gitmirror 全家已挂，只留 gh-proxy.com
+  local px="https://gh-proxy.com/"
+  warn "直连失败，走镜像重试：gh-proxy.com"
+  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
+       --speed-limit 3072 --speed-time 12 -C - --progress-bar \
+       -o "$dest" "$px$src" 2>/dev/null && [ -s "$dest" ]; then
+    return 0
+  fi
+  # 再兜一层 jsDelivr：raw 地址可以改写成 CDN 形式，国内多能直连
+  case "$src" in
+    https://raw.githubusercontent.com/*/*/*/*)
+      local rest us rp rf jd
+      rest="${src#https://raw.githubusercontent.com/}"
+      us="${rest%%/*}"; rest="${rest#*/}"
+      rp="${rest%%/*}"; rf="${rest#*/}"
+      jd="https://cdn.jsdelivr.net/gh/$us/$rp@$rf"
+      warn "走 jsDelivr：${jd#https://}"
+      if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
+           --speed-limit 3072 --speed-time 12 -C - --progress-bar \
+           -o "$dest" "$jd" 2>/dev/null && [ -s "$dest" ]; then
+        return 0
+      fi ;;
+  esac
   rm -f "$dest"
   return 1
 }
@@ -2743,8 +2758,9 @@ case "${1:-}" in
     TS=$(date +%s)
     SELF_URLS=(
       "https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh?t=$TS"
+      "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
       "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
-      "https://ghproxy.net/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
+      "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
     )
     okflag=0
     for url in "${SELF_URLS[@]}"; do
