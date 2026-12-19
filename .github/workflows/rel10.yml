@@ -1,0 +1,40 @@
+name: rel10
+
+on:
+  push:
+    paths:
+      - '.github/workflows/rel10.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply payload
+        run: |
+          set -e
+          test "$(sha256sum _rel/y0.b64 | cut -d' ' -f1)" = "5a364a2e3d5ffd0ed6e9329c50a35d3cabec6198f3968777a5910a359e81349d"
+          base64 -d _rel/y0.b64 | gzip -d > /tmp/v790.patch
+          git apply --verbose /tmp/v790.patch
+          bash -n bot-install.sh
+          bash -n install.sh
+          bash -n bot-install-termux.sh
+          grep -m1 '^VERSION=' bot-install.sh
+      - name: Shellcheck
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y shellcheck >/dev/null
+          shellcheck -S warning bot-install.sh install.sh bot-install-termux.sh
+      - name: Commit
+        run: |
+          set -e
+          git config user.name huazhao698
+          git config user.email 125800177+huazhao698@users.noreply.github.com
+          git rm -r -q _rel
+          git rm -q .github/workflows/rel10.yml
+          git add -A
+          git commit -m "release: v7.9.0 多源入口，绕开 raw.githubusercontent 被 RST"
+          git push
