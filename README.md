@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.1.0**（BUILD 20261222b）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.1.1**（BUILD 20261222c）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -258,6 +258,15 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.1.1** 把"出问题查得到、装完管得住"做到底，并用真机级安装跑了一遍：
+  - **`hzab doctor` 环境自检**：一次看全系统/内核/架构、内存与磁盘余量、curl/git/node/pnpm/python/go/redis 是否就位、2536 端口归谁（PID + 命令行 + 目录归属）、已装 Bot 运行状态、四个下载源各自实测速度、远程清单条数与日志末行，最后给一句结论（可直接装 / 先处理哪条）。用户只需把整段贴给作者即可定位。
+  - **`hzab update <编号|名称>` 增量更新**：`fetch --depth 1` → `reset --hard FETCH_HEAD` → 重装依赖；装依赖失败自动回滚到上一个 commit（并恢复可用依赖），原来在跑就自动重启。菜单「3 更新代码与依赖」走同一套逻辑，不再是裸 `git pull`。
+  - **端口占用说清楚是谁**：启动前若 2536 被占，直接给出 PID、命令行、以及"是不是本脚本装的 Bot"（按 `/proc/<pid>/cwd` 归属判断）。修掉两个误判：以前会把**别的程序**占着端口当成"本 Bot 已在运行"而假成功；`await_up` 也会把别人的端口当成自己就绪。
+  - **装之前先看空间**：剩余 < 300 MB 直接拒装并给出清理命令（`pkg clean`、`rm -rf ~/.cache/pnpm ~/.npm`），< 1.5 GB 提醒，避免装到 90% 写满卡死。
+  - **步骤超时分级**：拉代码/下载默认 900 秒、装依赖默认 1800 秒就判超时（手机弱网不至于被误杀，又不会无限挂），`BOTM_NET_TIMEOUT` / `BOTM_DEPS_TIMEOUT` 可改；`BOTM_STEP_TIMEOUT` 仍可一键统一覆盖。
+  - **dpkg 全程静默**：入口即 `DEBIAN_FRONTEND=noninteractive`，ZeroTermux 改过 `bash.bashrc`/`profile` 也不会把 Y/N 询问丢进 shell。
+  - **实测记录**：全新 HOME 真装 TRSS-Yunzai（169 MB 代码 + pnpm 依赖）→ 后台启动 → `/status` 返回 200；`update` 成功更新、坏依赖时回滚到旧 commit、运行中自动重启；外部程序占 2536 时明确报"本 Bot 起不来"；`doctor` 在真实运行环境核对通过。
 
 - **v8.1.0** 照着 TRSS 的脚本取长补短，把「装完之后管得住」补齐：
   - **借鉴 TRSS 的四件事**：单一真源（`version` 里的版本号 + md5）、多源轮换（一个地址失败立刻换下一个）、启动前自愈（缺代码自动 clone、缺依赖自动装）、命令直通（`hzab start/stop/...` 一句话干完，不必进菜单）。同时没照搬它的毛病——出错不 `exit 1` 甩手、不串行 `sleep 5` 等换源、不强改系统 locale、核心逻辑不编译成黑盒。

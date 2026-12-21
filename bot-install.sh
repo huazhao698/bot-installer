@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.1.0"
-BUILD="20261222b"
+VERSION="8.1.1"
+BUILD="20261222c"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -122,6 +122,7 @@ ph_add(){ mkdir -p "$STATE_DIR" 2>/dev/null; ph_ok "$1" "$2" || printf '%s\n' "$
 ph_run(){ mkdir -p "$STATE_DIR" 2>/dev/null; printf '%s %s\n' "$2" "$(date +%s)" > "$STATE_DIR/$1.run"; }
 ph_end(){ rm -f "$STATE_DIR/$1.run" 2>/dev/null; }
 ph_clear(){ rm -f "$STATE_DIR/$1.done" "$STATE_DIR/$1.run" 2>/dev/null; }
+STEP_TMO=0
 
 # 启动时提示“上次装到哪一步就断了”
 resume_hint(){
@@ -180,6 +181,19 @@ pid_by_port(){
     p=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -n1)
   fi
   printf '%s' "$p"
+}
+
+# 这个 PID 是不是属于某个 Bot 目录（run.sh 里 exec 掉进程名后，只能靠 cwd 认）
+pid_owned_by(){
+  local pid="$1" dr="$2" cwd want
+  [ -n "$pid" ] || return 1
+  want=$(readlink -f "$HOME/$dr" 2>/dev/null)
+  [ -n "$want" ] || return 1
+  cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null)
+  [ -n "$cwd" ] && [ "$cwd" = "$want" ] && return 0
+  # 兜底：run.sh 写下的 pid 文件
+  [ -s "$HOME/$dr/.run.pid" ] && [ "$(head -n1 "$HOME/$dr/.run.pid" 2>/dev/null)" = "$pid" ] && return 0
+  return 1
 }
 
 bot_pid(){
@@ -275,13 +289,34 @@ svc_stop(){
 
 # 后台起一个 Bot：setsid 脱离终端，输出追加到 ~/.bots/<dir>.out，起来后盯端口
 svc_start(){
-  local dr="$1" pid
+  local dr="$1" pid _pv
   [ -f "$HOME/$dr/run.sh" ] || { printf '%s  %s 没有 run.sh，先重新安装%s\n' "$R" "$dr" "$O" >&2; return 1; }
   pid=$(bot_pid "$dr")
-  [ -n "$pid" ] || pid=$(pid_by_port "$PROTO_API_PORT")
+  if [ -z "$pid" ] && port_open "$PROTO_API_PORT"; then
+    _pv=$(pid_by_port "$PROTO_API_PORT")
+    pid_owned_by "$_pv" "$dr" && pid="$_pv"
+  fi
   if [ -n "$pid" ]; then
     printf '%s  %s 已在运行（PID %s）%s\n' "$G" "$dr" "$pid" "$O" >&2
     return 0
+  fi
+  # 端口被别的程序占着时，装好也起不来——先把"谁占了"说清楚，别让它默默失败
+  if port_open "$PROTO_API_PORT"; then
+    local _occ _cmd _own=0 _i
+    _occ=$(pid_by_port "$PROTO_API_PORT")
+    _cmd=""
+    [ -n "$_occ" ] && _cmd=$(ps -o args= -p "$_occ" 2>/dev/null | cut -c1-50)
+    for _i in "${BOTS[@]}"; do
+      pid_owned_by "$_occ" "$(f "$_i" 4)" && _own=1
+    done
+    printf '%s  ▲ 端口 %s 已被占用（PID %s%s）%s\n' "$Y" "$PROTO_API_PORT" "${_occ:-未知}" "${_cmd:+，$_cmd}" "$O" >&2
+    if [ "$_own" = 1 ]; then
+      printf '%s    看起来是别的 Bot 还开着：%s status 看谁在跑，先 stop 掉再启动本个%s\n' \
+        "$D" "$CMDNAME" "$O" >&2
+    else
+      printf '%s    占用它的不是本脚本的 Bot，先 kill %s，或改端口后再启动%s\n' \
+        "$D" "${_occ:-<PID>}" "$O" >&2
+    fi
   fi
   mkdir -p "$BASE"
   # 上一轮日志留一份 .out.1，本次干净开写，状态页 LAST LINE 不会读到旧错误
@@ -295,10 +330,14 @@ svc_start(){
 
 # 后台起来之后盯一会儿：进程在不在、端口通不通，实时报秒数
 await_up(){
-  local d="$1" lim="${2:-15}" port="${3:-2536}" t=0 pid
+  local d="$1" lim="${2:-15}" port="${3:-2536}" t=0 pid _ownp
   while [ "$t" -lt "$lim" ]; do
     pid=$(bot_pid "$d")
-    [ -n "$pid" ] || pid=$(pid_by_port "$port")
+    if [ -z "$pid" ] && port_open "$port"; then
+      # 端口在听不一定是"我们的 Bot"：可能是别的程序占着，本 Bot 其实没起来
+      _ownp=$(pid_by_port "$port")
+      pid_owned_by "$_ownp" "$d" && pid="$_ownp"
+    fi
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       if port_open "$port"; then
         local hx=""; hx=$(bot_health "$d" "$port" 2>/dev/null || true)
@@ -311,12 +350,6 @@ await_up(){
       elif [ $((t % 5)) -eq 0 ]; then
         printf '%s  … 进程已起（PID %s），等端口 %s 就绪 %ss/%ss%s\n' "$D" "$pid" "$port" "$t" "$lim" "$O"
       fi
-    elif port_open "$port"; then
-      # 端口已经在听，只是没认出 PID（exec / 权限限制），一样算起来了
-      local hx2=""; hx2=$(bot_health "$d" "$port" 2>/dev/null || true)
-      printf '\r%s  ✔ 已就绪：端口 %s 在听（%ss，按端口确认）%s\n' "$G" "$port" "$t" "$O"
-      [ -n "$hx2" ] && printf '%s     %s%s\n' "$D" "$hx2" "$O"
-      return 0
     else
       if [ -t 2 ]; then
         printf '\r%s  … 等进程出现 %ss/%ss%s   ' "$D" "$t" "$lim" "$O"
@@ -327,6 +360,10 @@ await_up(){
     sleep 1; t=$((t+1))
   done
   printf '\n'
+  if port_open "$port" && ! pid_owned_by "$(pid_by_port "$port")" "$d"; then
+    warn "端口 $port 被别的程序占着（PID $(pid_by_port "$port")），本 Bot 起不来；先停掉它再 start"
+    return 1
+  fi
   pid=$(bot_pid "$d")
   if [ -n "$pid" ]; then
     warn "进程在（PID $pid），但 $port 端口还没通；可能仍在加载，看日志确认"
@@ -369,10 +406,39 @@ order_urls(){
   rm -rf "$tmpd"
 }
 
+# 剩余空间（MB）：优先 df -Pm（安卓 toybox 有），退化到 df -k
+disk_free_mb(){
+  local d="${1:-$HOME}" v
+  v=$(df -Pm "$d" 2>/dev/null | awk 'NR==2{print $4}')
+  case "$v" in ''|*[!0-9]*) v=$(df -Pk "$d" 2>/dev/null | awk 'NR==2{printf "%d", $4/1024}') ;; esac
+  case "$v" in ''|*[!0-9]*) v=0 ;; esac
+  printf '%s' "$v"
+}
+
+# 装之前先看空间：手机最坑的不是装不上，是装到 90% 写满卡死
+disk_precheck(){
+  local need="${1:-1500}" free
+  free=$(disk_free_mb "$HOME")
+  [ "$free" -gt 0 ] || return 0     # 拿不到就不拦
+  if [ "$free" -lt 300 ]; then
+    printf '\n%s  ✘ 空间只剩 %s MB，装不下去（node_modules 至少要 1 GB）%s\n' "$R" "$free" "$O"
+    printf '%s    先清出空间再装：%s\n' "$D" "$O"
+    printf '      Termux：pkg clean && rm -rf ~/.cache/pnpm ~/.npm\n'
+    printf '      其它：du -sh ~/* | sort -h | tail -n 10\n\n'
+    return 1
+  fi
+  if [ "$free" -lt "$need" ]; then
+    warn "空间只剩 ${free} MB，建议先清到 1.5 GB 以上（依赖装一半写满会失败）"
+  fi
+  return 0
+}
+
 #------------------------------------------------------------
 #  平台识别：Android / Linux / macOS / Windows-MSYS2 / WSL
 #------------------------------------------------------------
 OS=""; OSNAME=""; PKG=""; SUDO=""; SERVICE=""; ARCH=""; ARCH_RAW=""
+# Android 上 dpkg 弹 conffile 询问会把整条命令卡死（用户真机踩过：N 敲进了 shell）
+export DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none 2>/dev/null || true
 detect_env(){
   local u id
   # BOTM_UNAME / BOTM_ARCH / BOTM_OSR 仅为自动化测试伪造平台保留
@@ -1039,6 +1105,8 @@ STEPI=0
 step(){
   local t="$1"; shift
   local cmdstr t0 dt rc pid sz now stalls=0 timedout=0 limit="${BOTM_STEP_TIMEOUT:-0}"
+  # STEP_TMO：本步骤默认上限（step_net/step_deps 会临时设上），BOTM_STEP_TIMEOUT 一旦显式给了就优先用它
+  [ "$limit" -gt 0 ] 2>/dev/null || limit="${STEP_TMO:-0}"
   cmdstr=$(printf '%s ' "$@")
   STEPI=$((STEPI+1))
   printf '\n%s  ▶ %s%02d%s  %s%s%s\n' "$C" "$D" "$STEPI" "$O" "$W" "$t" "$O" >&2
@@ -1080,6 +1148,20 @@ step(){
   if [ "$rc" = 0 ]; then printf '%s       ✔ %ss%s\n' "$D" "$dt" "$O" >&2
   else printf '%s       ✘ %ss（退出码 %s）%s\n' "$R" "$dt" "$rc" "$O" >&2; fi
   return "$rc"
+}
+
+# 网络类步骤：默认 15 分钟上限（手机弱网、npm 镜像慢都不至于被误杀；BOTM_NET_TIMEOUT 可改）
+step_net(){
+  local _o="${STEP_TMO:-0}" _l="${BOTM_NET_TIMEOUT:-900}" _rc=0
+  STEP_TMO="$_l"; step "$@" || _rc=$?
+  STEP_TMO="$_o"; return "$_rc"
+}
+
+# 装依赖类步骤：默认 30 分钟上限，比网络更宽松（pnpm 装几千个包在手机上确实慢）
+step_deps(){
+  local _o="${STEP_TMO:-0}" _l="${BOTM_DEPS_TIMEOUT:-1800}" _rc=0
+  STEP_TMO="$_l"; step "$@" || _rc=$?
+  STEP_TMO="$_o"; return "$_rc"
 }
 
 #------------------------------------------------------------
@@ -1536,7 +1618,7 @@ clone_repo(){
     rm -rf "$tmp"
     for try in $(seq 1 "$tries"); do
       [ "$try" -gt 1 ] && { warn "同一源第 $try 次重试（网络抖动很常见）"; sleep 2; rm -rf "$tmp"; }
-      step "拉取代码：$u" git_clone "$u" "$tmp"
+      step_net "拉取代码：$u" git_clone "$u" "$tmp"
       [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ] && break
     done
     if [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
@@ -1566,7 +1648,7 @@ clone_repo(){
   if [ -n "$mir" ]; then
     warn "直连全失败，改用加速镜像重试：${mir}"
     tmp="$BASE/.clone.$$"; rm -rf "$tmp"
-    step "镜像拉取代码" git_clone "$mir" "$tmp"
+    step_net "镜像拉取代码" git_clone "$mir" "$tmp"
     if [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
       rm -rf "$dest.old.$$"
       [ -d "$dest" ] && mv "$dest" "$dest.old.$$"
@@ -1805,9 +1887,9 @@ inst_go(){
   need git git; need go go
   clone_repo "$dir" "$repos"
   if [ "$DRYRUN" != 1 ]; then cd "$HOME/$dir" || die "进不去 ~/$dir"; fi
-  if ! step "拉取 Go 依赖" go mod download; then
+  if ! step_net "拉取 Go 依赖" go mod download; then
     warn "直连 GOPROXY 失败，切 goproxy.cn 重试"
-    step "拉取 Go 依赖（镜像）" env GOPROXY=https://goproxy.cn,direct go mod download \
+    step_net "拉取 Go 依赖（镜像）" env GOPROXY=https://goproxy.cn,direct go mod download \
       || warn "Go 依赖仍失败，手动设 GOPROXY 后重试"
   fi
   write_start "$dir" 'go run .' "" "$(first_repo "$repos" 2>/dev/null)"
@@ -1819,9 +1901,9 @@ inst_gobuild(){
   need git git; need go go
   clone_repo "$dir" "$repos"
   if [ "$DRYRUN" != 1 ]; then cd "$HOME/$dir" || die "进不去 ~/$dir"; fi
-  if ! step "拉取 Go 依赖" go mod tidy; then
+  if ! step_net "拉取 Go 依赖" go mod tidy; then
     warn "直连失败，切 goproxy.cn 重试"
-    step "拉取 Go 依赖（镜像）" env GOPROXY=https://goproxy.cn,direct go mod tidy \
+    step_net "拉取 Go 依赖（镜像）" env GOPROXY=https://goproxy.cn,direct go mod tidy \
       || die "Go 依赖拉取失败，请设置 GOPROXY 后重试"
   fi
   # ZeroBot-Plugin 这类项目要先 go generate 生成插件注册表，否则编译报 no matching files
@@ -1862,7 +1944,7 @@ inst_bin(){
     return 0
   fi
   mkdir -p "$HOME/$dir" || die "建不了目录 $HOME/$dir"
-  step "下载 $name" dl "$url" "$HOME/$dir/pkg.$ext" || die "下载失败：$url"
+  step_net "下载 $name" dl "$url" "$HOME/$dir/pkg.$ext" || die "下载失败：$url"
   if [ "$ext" = "zip" ]; then
     step "解压" unzip -o -q "$HOME/$dir/pkg.zip" -d "$HOME/$dir" || die "解压失败，重跑一次"
   else
@@ -1917,7 +1999,8 @@ do_install(){
 
   local extra=""
   [ -d "$HOME/$dir" ] && extra="\n注意：目录已存在，重装会重建（config 等常用配置会自动保留）"
-  confirm "确认安装 $name" "类型：$kind\n目录：~/$dir\n说明：$note\n协议端：$pname$extra\n\n开始安装？" || return
+  disk_precheck 1500 >&2 || return
+  confirm "确认安装 $name" "类型：$kind\n目录：~/$dir\n说明：$note\n协议端：$pname$extra\n剩余空间：$(disk_free_mb "$HOME") MB\n\n开始安装？" || return
 
   say "开始安装 $name"
   case "$kind" in
@@ -2598,18 +2681,9 @@ bot_menu(){
              msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"
            fi
          else warn "没有 start.sh"; fi ;;
-      3) if [ -d "$dir/.git" ]; then
-           cd "$dir" && step "更新代码" git pull --rebase --autostash
-           case "$kind" in
-             node) ensure_node; ensure_pnpm; step "更新依赖" pnpm_install "$dir" ;;
-             py)   if [ -x .venv/bin/pip ]; then
-                     if [ -f requirements.txt ]; then step "更新依赖" .venv/bin/pip install -r requirements.txt
-                     else step "更新依赖" .venv/bin/pip install -e .; fi
-                   fi ;;
-             go)   step "更新依赖" go mod download ;;
-           esac
-           msg "更新完成" "重启后生效"
-         else warn "不是 git 仓库，无法更新"; fi ;;
+      3) if do_update "$2"; then
+           msg "更新完成" "代码与依赖都已是最新\n原来在运行的话已经自动重启"
+         fi ;;
       4) if [ -f "$BASE/$2.out" ]; then
            cls; tail -n 60 "$BASE/$2.out"; printf '\n%s按回车返回%s' "$Y" "$O"; read -r _
          elif command -v tmux >/dev/null 2>&1 && tmux has-session -t bot 2>/dev/null; then
@@ -3043,6 +3117,206 @@ proto_menu(){
 #  实时状态：进程 / 端口 / 内存 / 最后一行输出
 #  参数：watch 循环刷新；第二个参数只显示某个目录
 #------------------------------------------------------------
+#------------------------------------------------------------
+#  环境自检：一条命令把所有可能"装不上/起不来"的原因列出来
+#------------------------------------------------------------
+_ver(){ command -v "$1" >/dev/null 2>&1 && "$2" 2>/dev/null | head -n1 | cut -c1-24 || printf ''; }
+
+do_doctor(){
+  local free mem_av mem_tot i u code sp best="" tmpd l_ok l_bot port_occ port_cmd
+  local nok=0 nwarn=0
+  cls
+  banner "环境自检 · $(date +%H:%M:%S)"
+  printf '  %s检查结果都在下面，出问题把整段复制给作者即可定位%s\n\n' "$D" "$O" >&2
+
+  # 系统
+  printf '  %-6s %s%s%s · 内核 %s%s%s · %s%s%s\n' "系统" "$W" "${OSNAME:-?}" "$O" \
+    "$D" "$(uname -r 2>/dev/null | cut -c1-20)" "$O" "$D" "${ARCH:-?}" "$O" >&2
+  printf '  %-6s PREFIX=%s HOME=%s\n' "" "${PREFIX:-无}" "$HOME" >&2
+
+  # 资源：内存 / 磁盘
+  mem_tot=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
+  mem_av=$(awk '/MemAvailable/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
+  [ -n "$mem_tot" ] || { mem_tot="?"; mem_av="?"; }
+  free=$(disk_free_mb "$HOME")
+  printf '  %-6s 内存 可用 %s / 共 %s MB\n' "资源" "$mem_av" "$mem_tot" >&2
+  if [ "$free" -gt 0 ] && [ "$free" -lt 300 ]; then
+    printf '  %-6s 磁盘 仅剩 %s MB %s✘ 太小，先清空间%s\n' "" "$free" "$R" "$O" >&2; nok=$((nok+1))
+  elif [ "$free" -gt 0 ] && [ "$free" -lt 1500 ]; then
+    printf '  %-6s 磁盘 剩余 %s MB %s▲ 建议清到 1.5 GB 以上%s\n' "" "$free" "$Y" "$O" >&2; nwarn=$((nwarn+1))
+  else
+    printf '  %-6s 磁盘 剩余 %s MB %s✔%s\n' "" "$free" "$G" "$O" >&2
+  fi
+
+  # 工具
+  local tline="" t name cmd
+  for t in "curl|curl --version" "git|git --version" "node|node -v" "pnpm|pnpm -v" \
+           "python3|python3 -V" "go|go version" "redis|redis-server --version"; do
+    name="${t%%|*}"; cmd="${t#*|}"
+    if command -v "${cmd%% *}" >/dev/null 2>&1; then
+      tline="$tline $name✔"; l_ok=$((l_ok+1))
+    else
+      tline="$tline $name✘"
+    fi
+  done
+  printf '  %-6s%s\n' "工具" "$tline" >&2
+  printf '  %-6s node %s / pnpm %s / git %s\n' "" "$(node -v 2>/dev/null || echo 无)" \
+    "$(pnpm -v 2>/dev/null || echo 无)" "$(git --version 2>/dev/null | awk '{print $3}')" >&2
+
+  # 端口
+  if port_open "$PROTO_API_PORT"; then
+    port_occ=$(pid_by_port "$PROTO_API_PORT")
+    port_cmd=""
+    [ -n "$port_occ" ] && port_cmd=$(ps -o args= -p "$port_occ" 2>/dev/null | cut -c1-40)
+    printf '  %-6s %s 被占用（PID %s%s）%s\n' "端口" "$PROTO_API_PORT" "${port_occ:-未知}" \
+      "${port_cmd:+ $port_cmd}" "" >&2
+    l_bot=0
+    for i in "${BOTS[@]}"; do
+      [ "$(bot_pid "$(f "$i" 4)")" = "$port_occ" ] && l_bot=1
+      pid_owned_by "$port_occ" "$(f "$i" 4)" && l_bot=1
+    done
+    if [ "$l_bot" = 0 ]; then
+      printf '  %-6s %s▲ 占用它的不是本脚本装的 Bot，启动前先处理%s\n' "" "$Y" "$O" >&2
+      nwarn=$((nwarn+1))
+    fi
+  else
+    printf '  %-6s %s %s✔ 空闲%s\n' "端口" "$PROTO_API_PORT" "$G" "$O" >&2
+  fi
+
+  # 已装 Bot
+  local cnt=0 blist="" st
+  for i in "${BOTS[@]}"; do
+    [ -d "$HOME/$(f "$i" 4)" ] || continue
+    cnt=$((cnt+1))
+    if [ -n "$(bot_pid "$(f "$i" 4)")" ]; then st="运行中"; else st="已停止"; fi
+    blist="$blist $(f "$i" 2)($st)"
+  done
+  printf '  %-6s 已装 %s 个%s\n' "Bot" "$cnt" "${blist:+,$blist}" >&2
+
+  # 网络：四个源并发测速
+  tmpd="$BASE/.doc"; rm -rf "$tmpd"; mkdir -p "$tmpd" 2>/dev/null
+  local n=0
+  for u in "${MANIFEST_URLS[@]}"; do
+    n=$((n+1))
+    ( r=$(curl -o /dev/null -sL -m 6 --connect-timeout 4 -w '%{http_code} %{speed_download}' "$u" 2>/dev/null)
+      printf '%s\n' "$r" > "$tmpd/$n.sp" ) &
+  done
+  wait
+  local netline="" okcnt=0 host
+  n=0
+  for u in "${MANIFEST_URLS[@]}"; do
+    n=$((n+1))
+    case "$u" in
+      *gcore*)    host="gcore" ;;
+      *gh-proxy*) host="gh-proxy" ;;
+      *jsdelivr*) host="jsdelivr" ;;
+      *)          host="raw" ;;
+    esac
+    code=""; sp=0
+    read -r code sp < "$tmpd/$n.sp" 2>/dev/null || true
+    case "$code" in
+      200) okcnt=$((okcnt+1)); netline="$netline $host:$(( ${sp%%.*} / 1024 ))KB/s✔" ;;
+      *)   netline="$netline $host:✘" ;;
+    esac
+  done
+  rm -rf "$tmpd"
+  printf '  %-6s%s\n' "网络" "$netline" >&2
+  if [ "$okcnt" = 0 ]; then
+    printf '  %-6s %s✘ 四个源全不通：先解决网络/代理再装%s\n' "" "$R" "$O" >&2
+    nok=$((nok+1))
+  fi
+
+  # 清单与日志
+  printf '  %-6s 远程清单 %s 条（来源 %s）/ 内置 %s 条\n' "清单" "${#BOTS[@]}" \
+    "${MANIFEST_SRC:-内置}" "${#DEFAULT_BOTS[@]}" >&2
+  if [ -s "$LOG" ]; then
+    printf '  %-6s %s（%s KB）最后一行：%s\n' "日志" "${LOG##*/}" \
+      "$(( $(wc -c <"$LOG") / 1024 ))" "$(tail -n1 "$LOG" 2>/dev/null | cut -c1-46)" >&2
+  else
+    printf '  %-6s 还没有安装日志\n' "日志" >&2
+  fi
+
+  # 结论
+  printf '\n' >&2
+  if [ "$nok" -gt 0 ]; then
+    printf '  %s✘ 发现 %s 个硬性问题，按上面的红字处理后重试%s\n' "$R" "$nok" "$O" >&2
+  elif [ "$nwarn" -gt 0 ]; then
+    printf '  %s✔ 可以装，但有 %s 项建议先处理（黄字）%s\n' "$G" "$nwarn" "$O" >&2
+  else
+    printf '  %s✔ 环境正常，直接 --install 即可%s\n' "$G" "$O" >&2
+  fi
+  printf '\n%s  按回车返回%s' "$Y" "$O" >&2
+  read -r _ || true
+}
+
+#------------------------------------------------------------
+#  一键增量更新：备份当前 commit → 拉新 → 重装依赖 → 失败自动回滚 → 原来在跑就重启
+#------------------------------------------------------------
+do_update(){
+  local dr="$1" dir="$HOME/$1" kind="" nm="" l oldrev was_up=0 i rc=0
+  dir="$HOME/$dr"
+  nm="$dr"
+  for i in "${BOTS[@]}"; do
+    [ "$(f "$i" 4)" = "$dr" ] && { kind=$(f "$i" 3); nm=$(f "$i" 2); break; }
+  done
+  if [ ! -d "$dir/.git" ]; then
+    printf '%s  %s 不是 git 仓库，没法增量更新；用 %s --install %s 重装%s\n' "$Y" "$nm" "$CMDNAME" "$dr" "$O" >&2
+    return 1
+  fi
+  # 认不出进程（run.sh 里 exec 掉了）时，端口在听且属于本目录才算"在跑"
+  if [ -n "$(bot_pid "$dr")" ]; then was_up=1
+  elif port_open "$PROTO_API_PORT" && pid_owned_by "$(pid_by_port "$PROTO_API_PORT")" "$dr"; then was_up=1; fi
+  oldrev=$(git -C "$dir" rev-parse HEAD 2>/dev/null)
+  printf '%s  当前版本 %s%s\n' "$D" "$(cut -c1-8 <<<"${oldrev:-未知}")" "$O" >&2
+
+  if ! step_net "拉取更新" git -C "$dir" fetch --depth 1 origin; then
+    printf '%s  拉取失败，本地未改动%s\n' "$R" "$O" >&2
+    return 1
+  fi
+  if ! step "切到最新代码" git -C "$dir" reset --hard FETCH_HEAD; then
+    printf '%s  切换失败，回滚到 %s%s\n' "$R" "$(cut -c1-8 <<<"$oldrev")" "$O" >&2
+    [ -n "$oldrev" ] && git -C "$dir" reset --hard "$oldrev" >/dev/null 2>&1
+    return 1
+  fi
+
+  case "$kind" in
+    node)
+      ensure_node >&2 || true
+      ensure_pnpm >&2 || true
+      step_deps "更新依赖" pnpm_install "$dir" || rc=$? ;;
+    py)
+      if [ -x "$dir/.venv/bin/pip" ]; then
+        if [ -f "$dir/requirements.txt" ]; then
+          step_deps "更新依赖" "$dir/.venv/bin/pip" install -r "$dir/requirements.txt" || rc=$?
+        else
+          step_deps "更新依赖" "$dir/.venv/bin/pip" install -e "$dir" || rc=$?
+        fi
+      fi ;;
+    go)
+      ( cd "$dir" && step_net "更新依赖" go mod download ) || rc=$? ;;
+  esac
+
+  if [ "$rc" != 0 ]; then
+    printf '%s  依赖没装好，代码回滚到上一个版本（还能照常跑）%s\n' "$R" "$O" >&2
+    [ -n "$oldrev" ] && git -C "$dir" reset --hard "$oldrev" >/dev/null 2>&1
+    ( cd "$dir" && case "$kind" in
+        node) pnpm_install "$dir" >/dev/null 2>&1 ;;
+        py)   [ -x .venv/bin/pip ] && { [ -f requirements.txt ] && .venv/bin/pip install -r requirements.txt >/dev/null 2>&1; } ;;
+      esac ) || true
+    return 1
+  fi
+
+  printf '%s  ✔ %s 已更新到 %s%s\n' "$G" "$nm" "$(git -C "$dir" rev-parse --short HEAD 2>/dev/null)" "$O" >&2
+  if [ "$was_up" = 1 ]; then
+    printf '%s  原来在运行，自动重启生效%s\n' "$D" "$O" >&2
+    svc_stop "$dr" >/dev/null 2>&1 || true
+    svc_start "$dr"
+  else
+    printf '%s  启动：%s start %s%s\n' "$D" "$CMDNAME" "$dr" "$O" >&2
+  fi
+  return 0
+}
+
 do_status(){
   local mode="${1:-}" only="${2:-}" l nm dr pid st port rss last up
   while true; do
@@ -3382,10 +3656,27 @@ case "${1:-}" in
     printf '  bash %s stop|restart|log|health <编号|名称>\n' "$(basename "$0")"
     printf '  bash %s health 1                健康检查：端口 + /status 接口\n' "$(basename "$0")"
     printf '  bash %s --install 1 --start     装完直接起（全自动一步到位）\n' "$(basename "$0")"
+    printf '  bash %s doctor                  环境自检：网络/端口/空间/依赖一次看全\n' "$(basename "$0")"
+    printf '  bash %s update 1                增量更新（拉代码+装依赖，失败自动回滚）\n' "$(basename "$0")"
     printf '  bash %s --uninstall 8           删除指定 Bot（含目录）\n' "$(basename "$0")"
     printf '  DRYRUN=1 bash %s                只打印命令，不真的执行\n\n' "$(basename "$0")"
     exit 0 ;;
   # 子命令直通（和 TRSS 的 tsab/tsyz 一样：无参进界面，带参直接干这件事）
+  doctor|check|diag)
+    load_manifest
+    do_doctor
+    exit 0 ;;
+  update|up)
+    load_manifest
+    _sel="${2:-}"
+    if [ -z "$_sel" ]; then
+      printf '用法：%s update <编号|名称>\n' "$CMDNAME"
+      printf '  会拉最新代码、重装依赖，失败自动回滚；原来在跑的会自动重启\n'
+      exit 2
+    fi
+    _line=$(resolve_bot "$_sel") || { printf '清单里没有 "%s"，用 --list 看编号\n' "$_sel"; exit 2; }
+    do_update "$(f "$_line" 4)"
+    exit $? ;;
   start|stop|restart|log|health|status|ps)
     _cmd="$1"; shift 2>/dev/null || true
     load_manifest
