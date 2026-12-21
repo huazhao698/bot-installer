@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.1.2"
-BUILD="20261222d"
+VERSION="8.1.3"
+BUILD="20261222e"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -84,6 +84,14 @@ O="${_e}[0m"
 mkdir -p "$BASE"
 
 # 日志超过 5000 行就砍到最近 2000 行，避免长期使用后无限膨胀
+# 展示用路径：把 $HOME 换成 ~，避免输出/截图里带出本机家目录
+disp(){
+  case "$1" in
+    "$HOME"|"$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 trim_log(){
   [ -f "$LOG" ] || return 0
   local n
@@ -173,7 +181,7 @@ _hzab_signal(){
   for c in $(pgrep -P $$ 2>/dev/null); do _kill_tree "$c"; done
   rm -rf "$BASE"/.clone.* "$BASE"/.keep.* 2>/dev/null
   printf '%s  ▲ 已中断（%s）。已完成的步骤记住了，重新运行会从断点继续。%s\n' "$Y" "$1" "$O"
-  printf '%s    日志：%s%s\n\n' "$D" "$LOG" "$O"
+  printf '%s    日志：%s%s\n\n' "$D" "$(disp "$LOG")" "$O"
   exit 130
 }
 trap '_hzab_signal INT' INT
@@ -850,7 +858,7 @@ lograw(){ printf '%s\n' "$*" >> "$LOG"; }
 say(){  local t; t=$(date +%H:%M:%S); printf '%s%s%s %s%s%s\n' "$D" "$t" "$O" "$W" "$*" "$O"; lograw "[$t] $*"; }
 ok(){   printf '%s  ✔%s %s%s%s\n' "$G" "$O" "$W" "$*" "$O"; lograw "OK   $*"; }
 warn(){ printf '%s  ▲%s %s%s%s\n' "$Y" "$O" "$Y" "$*" "$O"; lograw "WARN $*"; }
-die(){  printf '\n%s  ✘%s %s%s%s\n\n%s    日志 %s%s\n\n' "$R" "$O" "$W" "$*" "$O" "$D" "$LOG" "$O"; lograw "FAIL $*"; exit 1; }
+die(){  printf '\n%s  ✘%s %s%s%s\n\n%s    日志 %s%s\n\n' "$R" "$O" "$W" "$*" "$O" "$D" "$(disp "$LOG")" "$O"; lograw "FAIL $*"; exit 1; }
 # 顶部标识块：左侧竖条 + 品牌行 + 环境行，没有右边框，中文/emoji 不会撑歪
 banner(){
   local sub="${1:-$OSNAME · $ARCH · 包管理 ${PKG:-无}}"
@@ -1179,13 +1187,13 @@ step(){
     dt=$((SECONDS-t0))
     if [ $((stalls % 8)) -eq 0 ] && [ "$stalls" -gt 0 ]; then
       if [ "$stalls" -ge 45 ]; then
-        printf '%s       … 已等 %ss 无新输出（Ctrl+C 可中止，细节见 %s）%s\n' "$Y" "$dt" "$LOG" "$O" >&2
+        printf '%s       … 已等 %ss 无新输出（Ctrl+C 可中止，细节见 %s）%s\n' "$Y" "$dt" "$(disp "$LOG")" "$O" >&2
       else
         printf '%s       … 已用 %ss%s\n' "$D" "$dt" "$O" >&2
       fi
     fi
     if [ "$limit" -gt 0 ] 2>/dev/null && [ "$dt" -ge "$limit" ]; then
-      printf '%s       ✘ 超过 %ss 没完成，已中止（细节见 %s）%s\n' "$R" "$limit" "$LOG" "$O" >&2
+      printf '%s       ✘ 超过 %ss 没完成，已中止（细节见 %s）%s\n' "$R" "$limit" "$(disp "$LOG")" "$O" >&2
       timedout=1
       _kill_tree "$pid"; sleep 1; _kill_tree "$pid"
       break
@@ -3186,7 +3194,8 @@ do_doctor(){
   # 系统
   printf '  %-6s %s%s%s · 内核 %s%s%s · %s%s%s\n' "系统" "$W" "${OSNAME:-?}" "$O" \
     "$D" "$(uname -r 2>/dev/null | cut -c1-20)" "$O" "$D" "${ARCH:-?}" "$O" >&2
-  printf '  %-6s PREFIX=%s HOME=%s\n' "" "${PREFIX:-无}" "$HOME" >&2
+  # 体检结果常被整段贴到群里或 issue 里：只报"有没有"，不打印本机路径
+  printf '  %-6s PREFIX=%s HOME=%s\n' "" "${PREFIX:+有}${PREFIX:-无}" "~" >&2
 
   # 资源：内存 / 磁盘
   mem_tot=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
@@ -3442,16 +3451,16 @@ do_logs(){
     f="$LOG"
   fi
   if [ ! -f "$f" ]; then
-    printf '%s没有日志文件：%s%s\n' "$R" "$f" "$O"
+    printf '%s没有日志文件：%s%s\n' "$R" "$(disp "$f")" "$O"
     return 1
   fi
   cls
   if [ -t 1 ]; then
-    printf '%s  实时日志 · %s（Ctrl+C 退出）%s\n\n' "$D" "$f" "$O"
+    printf '%s  实时日志 · %s（Ctrl+C 退出）%s\n\n' "$D" "$(disp "$f")" "$O"
     tail -n 40 -f "$f"
   else
     # 不是终端（被管道/脚本调用）时不挂住，直接给最后一段就走
-    printf '%s  日志末尾（非终端环境，不跟随）%s\n\n' "$D" "$O"
+    printf '%s  日志末尾（非终端环境，不跟随）：%s%s\n\n' "$D" "$(disp "$f")" "$O"
     tail -n 80 "$f"
   fi
 }

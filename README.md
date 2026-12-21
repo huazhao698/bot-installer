@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.1.2**（BUILD 20261222d）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.1.3**（BUILD 20261222e）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -238,10 +238,12 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 | 文件 | 作用 |
 |---|---|
 | `install.sh` | 引导脚本：三源下载主脚本 → 校验大小/`VERSION`/语法 → 执行（不用 `curl \| bash`，避免吃 stdin） |
-| `bot-install.sh` | 主脚本，全部逻辑（约 2300 行纯 bash，`shellcheck -S warning` 零告警） |
+| `bot-install.sh` | 主脚本，全部逻辑（约 3900 行纯 bash，`shellcheck -S warning` 零告警） |
 | `bots.conf` | Bot 清单，运行时实时拉取 |
+| `version` | 版本单一真源：`version=` 与 `md5=`，自更新和入口脚本都拿它比对 |
 | `bot-install-termux.sh` | 兼容转发壳，老链接仍可用 |
-| `.github/workflows/validate.yml` | push 时校验脚本语法与清单格式 |
+| `.github/workflows/validate.yml` | push 时校验脚本语法、shellcheck 与清单格式 |
+| `.gitignore` | 挡掉发布用的临时分片和系统垃圾，避免误提交 |
 
 安装后生成的 `hzab` 不在仓库里，是脚本落地时写入命令目录的转发壳。
 
@@ -258,6 +260,11 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.1.3** 做一轮"输出不带你机器信息 + 仓库归位"：
+  - **体检/报错里的本机路径收起来**：`hzab doctor` 的环境行只报有没有 `PREFIX`、家目录一律显示 `~`；`die`、看门狗、日志查看里的路径同样显示成 `~/.bots/...`。这样把整段体检或报错贴出去时，不会顺带暴露目录结构和用户名。
+  - **清理仓库遗留物**：删掉早前发布流程误留的临时分片目录，新增 `.gitignore`（`_rel*/`、`*.b64`、系统垃圾）挡在未来，仓库里只剩真正要发布的文件。
+  - **文档与实测对齐**：`仓库构成` 表补上 `version` 与 `.gitignore`，行数按当前实测更新。
 
 - **v8.1.2** 专治"真实环境下会踩到的那几种情况"：
   - **单实例锁**：`~/.bots/.lock` 记进程号。Termux 里手抖连点两下、或两个窗口同时装，第二个会直接说"已经有一个 hzab 在跑（PID xxx）"，不再两个进程把同一目录的依赖写坏；退出（含 Ctrl+C、报错）自动放锁，卡死留下的旧锁因为 PID 已消失会自动被接管。

@@ -1,0 +1,5 @@
+_rel*/
+*.b64
+*.tmp
+.DS_Store
+Thumbs.db
