@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.1.4"
-BUILD="20261222f"
+VERSION="8.1.5"
+BUILD="20261222g"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -165,6 +165,20 @@ resume_hint(){
     [ -n "$ph" ] || continue
     warn "上次「$d」停在 $ph 这步（${ts:+$(date -d "@$ts" '+%m-%d %H:%M' 2>/dev/null || echo 时间未知)}），重跑会跳过已装好的部分"
   done
+}
+
+# 入口脚本每次运行都会把远端 version 落到 $BASE/version.remote。
+# 这里只读本地文件（不联网、不拖慢启动）：远端比本机新才提示一句。
+ver_hint(){
+  local f="$BASE/version.remote" rv top
+  [ -f "$f" ] || return 0
+  rv=$(sed -n 's/^version=//p' "$f" 2>/dev/null | head -n1 | tr -d ' \r')
+  [ -n "$rv" ] || return 0
+  [ "$rv" = "$VERSION" ] && return 0
+  # 远端可能反而更旧（CDN 缓存），只有它更新时才提示
+  top=$(printf '%s\n%s\n' "$rv" "$VERSION" | sort -V 2>/dev/null | tail -n1)
+  [ "$top" = "$rv" ] || return 0
+  warn "远端已有 v$rv（本机 v$VERSION），想升级就运行：hzab --self-update"
 }
 
 # 递归收掉一个进程的所有子孙（管道里的 tee、子进程都要带走，否则会留孤儿占着网络）
@@ -3845,6 +3859,7 @@ load_manifest
 [ "$DRYRUN" = 1 ] || preflight
 printf '%s  Bot 安装管理器 v%s%s %s·%s %s%s%s\n' "$D" "$VERSION" "$O" "$D" "$O" "$D" "$OSNAME" "$O"
 printf '%s  清单 %s（%s 项）%s\n' "$D" "$MANIFEST_SRC" "${#BOTS[@]}" "$O"
+ver_hint
 [ "$DRYRUN" = 1 ] && warn "模拟模式：只打印命令，不会真的安装"
 
 while true; do

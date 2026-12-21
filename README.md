@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.1.4**（BUILD 20261222f）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.1.5**（BUILD 20261222g）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -12,6 +12,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/mai
 > ```bash
 > f=/tmp/hzab.sh; for u in https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh; do curl -fsSL --connect-timeout 6 --max-time 60 "$u" -o "$f" && break; done; bash "$f"
 > ```
+>
+> 说明：jsDelivr / gcore 对 `@main` 有 CDN 缓存，刚发版的几分钟里可能还给上一版文件。入口脚本会拿 `version` 里的 md5 逐字节校验，对不上就自动换下一个源，所以不会执行到半截文件；要立刻用上最新版，走上面第一条 raw 入口，或装好后 `hzab --self-update`。
 
 
 装完会得到一个命令 **`hzab`**（`botm` 为等价旧名）。此后任意目录输 `hzab` 就回到菜单；已装过的 Bot 带 `[已安装]` 标记，选中即进启停菜单。
@@ -260,6 +262,12 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.1.5** 让"装了旧版"这件事能被看见：
+  - 入口脚本每次运行都会把远端 `version` 落到 `~/.bots/version.remote`，但主脚本从来没读过它。于是 CDN 缓存还没刷新时，从 jsDelivr 装到的是上一版，用户却看不到任何提示。
+  - 现在主菜单启动时会读这个本地文件（**不联网、不加延迟**），只有远端版本确实更新时才提示"远端已有 vX，运行 `hzab --self-update` 可更新"；远端反而更旧（CDN 回退缓存）或同版本时不吭声，避免误报。
+  - 版本比较用 `sort -V` 做语义比较，`8.1.10 > 8.1.5` 不会被判错；`version.remote` 缺失或内容异常时静默跳过。
+  - **实测六种输入**：远端更新 → 提示；远端更旧 / 同版本 / 空版本 / 文件不存在 → 全部无输出；`8.1.10` vs `8.1.5` → 正确提示。
 
 - **v8.1.4** 修一个"每次装都会碰到、但一直被忽略"的隐性缺陷：
   - **同一代码源的重试之前其实没生效**：`clone_repo` 里为了用 `;` 分隔多源把 `IFS` 改成了 `;`，导致 `$(seq 1 2)` 输出的两行被拼成一个值 `1<换行>2`，重试循环只跑一次，还会往终端甩一句 `[: 1 2: integer expression expected`。网络抖一下就换源、不再自动重试同一源，正是"手机上一次过不去"的隐形原因之一。
