@@ -58,12 +58,21 @@ if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
 fi
 
 # —— 先取 version（name / version / md5），拿不到就退回"体积+语法"校验 ——
+# 各镜像刷新时间不一样（jsDelivr 的 @main 缓存尤其慢），所以不能"第一个取到就算"：
+# 把所有源里能拿到的 version 都看一遍，取语义版本最高的那组当目标。
 WANT_VER=""; WANT_MD5=""
 while IFS= read -r vu; do
   fetch "$vu" "$VER" || continue
-  WANT_VER=$(sed -n 's/^version=//p' "$VER" 2>/dev/null | head -n1 | tr -d ' \r')
-  WANT_MD5=$(sed -n 's/^md5=//p' "$VER" 2>/dev/null | head -n1 | tr -d ' \r')
-  [ -n "$WANT_MD5" ] && break
+  _v=$(sed -n 's/^version=//p' "$VER" 2>/dev/null | head -n1 | tr -d ' \r')
+  _m=$(sed -n 's/^md5=//p' "$VER" 2>/dev/null | head -n1 | tr -d ' \r')
+  [ -n "$_v" ] && [ -n "$_m" ] || continue
+  if [ -z "$WANT_VER" ]; then
+    WANT_VER="$_v"; WANT_MD5="$_m"
+  elif [ "$_v" != "$WANT_VER" ]; then
+    if [ "$(printf '%s\n%s\n' "$_v" "$WANT_VER" | sort -V 2>/dev/null | tail -n1)" = "$_v" ]; then
+      WANT_VER="$_v"; WANT_MD5="$_m"
+    fi
+  fi
 done <<EOF
 $(src_urls version)
 EOF
@@ -73,6 +82,9 @@ else
   echo "没取到 version 清单，退回基础校验"
 fi
 
+# 兜底：所有源都还没刷新到目标版本时，退而求其次用"最新能拿到的那个旧版"，
+# 并明确告诉用户之后怎么升级——而不是直接报错不给装。
+FB="$DEST_DIR/installer.fallback.sh"; FB_VER=""
 while IFS= read -r u; do
   echo "尝试：${u%%\?*}"
   if fetch "$u" "$TMP"; then
@@ -93,6 +105,12 @@ while IFS= read -r u; do
       echo
       exec bash "$TMP" "$@"
     fi
+    emb=$(sed -n 's/^VERSION="\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' "$TMP" 2>/dev/null | head -n1)
+    if [ -n "$emb" ] && [ "${SIZE:-0}" -gt 10000 ] && bash -n "$TMP" 2>/dev/null; then
+      if [ -z "$FB_VER" ] || [ "$(printf '%s\n%s\n' "$emb" "$FB_VER" | sort -V 2>/dev/null | tail -n1)" = "$emb" ]; then
+        cp -f "$TMP" "$FB" 2>/dev/null && FB_VER="$emb"
+      fi
+    fi
     if [ -n "$WANT_MD5" ] && [ "$GOT_MD5" != "$WANT_MD5" ]; then
       echo "md5 不符（拿到 ${GOT_MD5:-空}，应为 $WANT_MD5），换下一个源"
     else
@@ -104,6 +122,15 @@ while IFS= read -r u; do
 done <<EOF
 $(src_urls bot-install.sh)
 EOF
+
+if [ -n "$FB_VER" ] && [ -s "$FB" ]; then
+  echo
+  echo "▲ 所有镜像都还没刷新到 v${WANT_VER:-最新}，先给你装能拿到的最新一版 v$FB_VER（功能可用）。"
+  echo "  想升到 v${WANT_VER:-最新}：装完运行 hzab --self-update，或过几分钟重跑本命令。"
+  echo
+  chmod +x "$FB" 2>/dev/null
+  exec bash "$FB" "$@"
+fi
 
 echo
 echo "全部地址均不可用：检查网络 / 代理后重试。"
