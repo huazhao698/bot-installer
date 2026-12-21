@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.1.1"
-BUILD="20261222c"
+VERSION="8.1.2"
+BUILD="20261222d"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -104,7 +104,9 @@ persist_self(){
   # 用 bash <(curl ...) 跑时 $SELF 是 /dev/fd/xx，读不到完整内容，跳过备份
   if [ ! -f "$SELF" ]; then PERSIST_SKIP=1; return 0; fi
   cmp -s "$SELF" "$SELFCOPY" 2>/dev/null && return 0
-  cat "$SELF" > "$SELFCOPY" 2>/dev/null && chmod +x "$SELFCOPY" 2>/dev/null
+  # 原子替换：别直接覆盖正在被别的 hzab 执行的同一文件
+  cat "$SELF" > "$SELFCOPY.tmp.$$" 2>/dev/null && chmod +x "$SELFCOPY.tmp.$$" 2>/dev/null \
+    && mv -f "$SELFCOPY.tmp.$$" "$SELFCOPY" 2>/dev/null
 }
 
 
@@ -122,6 +124,25 @@ ph_add(){ mkdir -p "$STATE_DIR" 2>/dev/null; ph_ok "$1" "$2" || printf '%s\n' "$
 ph_run(){ mkdir -p "$STATE_DIR" 2>/dev/null; printf '%s %s\n' "$2" "$(date +%s)" > "$STATE_DIR/$1.run"; }
 ph_end(){ rm -f "$STATE_DIR/$1.run" 2>/dev/null; }
 ph_clear(){ rm -f "$STATE_DIR/$1.done" "$STATE_DIR/$1.run" 2>/dev/null; }
+
+# 单实例锁：Termux 里手抖连点两下、或两个窗口同时装，会把同一目录的依赖写坏
+LOCK_HELD=0
+lock_acquire(){
+  local f="$BASE/.lock" old=""
+  mkdir -p "$BASE" 2>/dev/null
+  if [ -s "$f" ]; then
+    old=$(head -n1 "$f" 2>/dev/null)
+    if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
+      printf '%s  ▲ 已经有一个 %s 在跑（PID %s）：可能是另一个窗口，或上一条命令还没退%s\n' "$Y" "$CMDNAME" "$old" "$O" >&2
+      printf '%s    等它跑完再操作；确实卡死了就 kill %s 后重试%s\n' "$D" "$old" "$O" >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$$" > "$f" 2>/dev/null
+  LOCK_HELD=1
+  return 0
+}
+lock_release(){ [ "$LOCK_HELD" = 1 ] && rm -f "$BASE/.lock" 2>/dev/null; LOCK_HELD=0; return 0; }
 STEP_TMO=0
 
 # 启动时提示“上次装到哪一步就断了”
@@ -159,6 +180,8 @@ trap '_hzab_signal INT' INT
 trap '_hzab_signal TERM' TERM
 # Termux 切到后台会发 HUP：别让它把正在跑的安装打断
 trap '' HUP
+# 任何退出路径（正常/中断/报错）都放掉单实例锁，避免留下"假占用"
+trap 'lock_release' EXIT
 
 # 端口是否有人监听（优先 ss，没有就 bash 自带 /dev/tcp，不依赖 netstat）
 port_open(){
@@ -288,8 +311,10 @@ svc_stop(){
 }
 
 # 后台起一个 Bot：setsid 脱离终端，输出追加到 ~/.bots/<dir>.out，起来后盯端口
+SVC_NEW=0   # 本次 svc_start 是否真的新拉起了一个进程（1=新起，0=本来就在跑）
 svc_start(){
   local dr="$1" pid _pv
+  SVC_NEW=0
   [ -f "$HOME/$dr/run.sh" ] || { printf '%s  %s 没有 run.sh，先重新安装%s\n' "$R" "$dr" "$O" >&2; return 1; }
   pid=$(bot_pid "$dr")
   if [ -z "$pid" ] && port_open "$PROTO_API_PORT"; then
@@ -297,8 +322,21 @@ svc_start(){
     pid_owned_by "$_pv" "$dr" && pid="$_pv"
   fi
   if [ -n "$pid" ]; then
-    printf '%s  %s 已在运行（PID %s）%s\n' "$G" "$dr" "$pid" "$O" >&2
-    return 0
+    # 进程在 ≠ 能用：有的 Bot 卡死或崩在加载阶段，端口一直不通，直接说"已在运行"会误导
+    if port_open "$PROTO_API_PORT"; then
+      local _lp=""; _lp=$(pid_by_port "$PROTO_API_PORT")
+      if [ -n "$_lp" ] && [ "$_lp" != "$pid" ] && ! pid_owned_by "$_lp" "$dr"; then
+        warn "进程在（PID $pid），但端口 $PROTO_API_PORT 被别的程序（PID $_lp）占着，它没法接流量"
+        warn "先 kill $_lp 再 $CMDNAME start"
+        return 1
+      fi
+      printf '%s  %s 已在运行（PID %s），不用重复启动%s\n' "$G" "$dr" "$pid" "$O" >&2
+      return 0
+    fi
+    say "进程在（PID $pid），但端口 $PROTO_API_PORT 还没通，等一会儿复核…"
+    if await_up "$dr" 10 "$PROTO_API_PORT"; then return 0; fi
+    warn "PID $pid 在跑但端口一直没通：多半卡住或已崩，试 $CMDNAME restart <编号>，再看 $CMDNAME log <编号>"
+    return 1
   fi
   # 端口被别的程序占着时，装好也起不来——先把"谁占了"说清楚，别让它默默失败
   if port_open "$PROTO_API_PORT"; then
@@ -324,6 +362,7 @@ svc_start(){
   # 整段整体后台化：父 shell 立刻返回，子进程换新会话继续跑，关终端也不受影响
   ( cd "$HOME/$dr" && exec setsid bash "$HOME/$dr/run.sh" \
       >>"$BASE/$dr.out" 2>&1 < /dev/null ) >/dev/null 2>&1 &
+  SVC_NEW=1
   sleep 1
   await_up "$dr" 20 2536
 }
@@ -340,6 +379,18 @@ await_up(){
     fi
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       if port_open "$port"; then
+        # 端口在听必须是"我们的"，否则别的程序占着 2536 会被误判成启动成功
+        local _lp=""; _lp=$(pid_by_port "$port")
+        if [ -n "$_lp" ] && [ "$_lp" != "$pid" ] && ! pid_owned_by "$_lp" "$d"; then
+          if [ -t 2 ]; then
+            printf '\r%s  … 进程在（PID %s）但端口 %s 被别的程序占着（PID %s），等它释放 %ss/%ss%s   ' \
+              "$Y" "$pid" "$port" "$_lp" "$t" "$lim" "$O"
+          elif [ $((t % 5)) -eq 0 ]; then
+            printf '%s  … 端口 %s 被别的程序（PID %s）占着，我们的进程 PID %s 还没接管 %ss/%ss%s\n' \
+              "$Y" "$port" "$_lp" "$pid" "$t" "$lim" "$O"
+          fi
+          sleep 1; t=$((t+1)); continue
+        fi
         local hx=""; hx=$(bot_health "$d" "$port" 2>/dev/null || true)
         printf '\r%s  ✔ 已就绪：PID %s，端口 %s 在听（%ss）%s\n' "$G" "$pid" "$port" "$t" "$O"
         [ -n "$hx" ] && printf '%s     %s%s\n' "$D" "$hx" "$O"
@@ -1278,6 +1329,7 @@ safe_dir(){
 # 只删 $HOME 下、名字合法的目录；不合规直接拒绝
 rm_bot_dir(){
   local d="$1"
+  lock_acquire || return 1
   if ! safe_dir "$d"; then
     warn "拒绝删除可疑目录：[$d]"
     return 1
@@ -1986,6 +2038,7 @@ inst_bin(){
 #------------------------------------------------------------
 do_install(){
   local line="$1" id name kind dir repos binurl note pname=""
+  lock_acquire || return 1
   id=$(f "$line" 1); name=$(f "$line" 2); kind=$(f "$line" 3)
   dir=$(f "$line" 4); repos=$(f "$line" 5); binurl=$(f "$line" 6); note=$(f "$line" 7)
 
@@ -2032,6 +2085,7 @@ do_install(){
   if confirm "接协议端" "现在就给它接 QQ / 其他平台吗？\n之后也能从主菜单选 p 进入"; then
     proto_menu
   fi
+  return 0
 }
 
 #------------------------------------------------------------
@@ -3254,6 +3308,7 @@ do_doctor(){
 #------------------------------------------------------------
 do_update(){
   local dr="$1" dir="$HOME/$1" kind="" nm="" l oldrev was_up=0 i rc=0
+  lock_acquire || return 1
   dir="$HOME/$dr"
   nm="$dr"
   for i in "${BOTS[@]}"; do
@@ -3391,8 +3446,14 @@ do_logs(){
     return 1
   fi
   cls
-  printf '%s  实时日志 · %s（Ctrl+C 退出）%s\n\n' "$D" "$f" "$O"
-  tail -n 40 -f "$f"
+  if [ -t 1 ]; then
+    printf '%s  实时日志 · %s（Ctrl+C 退出）%s\n\n' "$D" "$f" "$O"
+    tail -n 40 -f "$f"
+  else
+    # 不是终端（被管道/脚本调用）时不挂住，直接给最后一段就走
+    printf '%s  日志末尾（非终端环境，不跟随）%s\n\n' "$D" "$O"
+    tail -n 80 "$f"
+  fi
 }
 
 do_check(){
@@ -3561,13 +3622,21 @@ case "${1:-}" in
       fi
       NEWV=$(grep -m1 '^VERSION=' "$BASE/installer.new" | cut -d'"' -f2)
       mkdir -p "$(dirname "$SELFCOPY")"
-      cp -f "$BASE/installer.new" "$SELFCOPY" && chmod +x "$SELFCOPY"
+      # 先写同目录临时文件再 mv：直接 cp 覆盖正在执行的本脚本，bash 可能读到半截
+      cp -f "$BASE/installer.new" "$SELFCOPY.new.$$" && chmod +x "$SELFCOPY.new.$$" \
+        && mv -f "$SELFCOPY.new.$$" "$SELFCOPY"
       # 脚本本体也一起更新（用文件方式运行时才有意义）
       if [ -f "$SELF" ] && [ "$SELF" != "$SELFCOPY" ] && [ "$PERSIST_SKIP" = 0 ]; then
-        cp -f "$BASE/installer.new" "$SELF" 2>/dev/null && chmod +x "$SELF" 2>/dev/null
+        cp -f "$BASE/installer.new" "$SELF.new.$$" 2>/dev/null && chmod +x "$SELF.new.$$" 2>/dev/null \
+          && mv -f "$SELF.new.$$" "$SELF" 2>/dev/null
       fi
       rm -f "$BASE/installer.new"
-      printf '%s已更新：%s → %s（%s）%s\n' "$G" "$VERSION" "${NEWV:-未知版本}" "$SELFCOPY" "$O"
+      if [ "${NEWV:-}" = "$VERSION" ]; then
+        printf '%s已更新：版本号没变（%s），但本地文件和远端不一致（改过或上次没下全），已按远端重写（%s）%s\n' \
+          "$G" "$VERSION" "$SELFCOPY" "$O"
+      else
+        printf '%s已更新：%s → %s（%s）%s\n' "$G" "$VERSION" "${NEWV:-未知版本}" "$SELFCOPY" "$O"
+      fi
       [ -n "$WANT_MD5" ] && printf '%s  md5 已校验：%s%s\n' "$D" "$GOT_MD5" "$O"
       okflag=1
       break
@@ -3608,10 +3677,13 @@ case "${1:-}" in
     if [ -z "$hit" ]; then
       printf '清单里没有 "%s"，用 --list 看编号\n' "$sel"; exit 2
     fi
-    do_install "$hit"
+    do_install "$hit" || { printf '\n%s  这次没装成，原因看上面的提示（日志：%s）%s\n' "$R" "$LOG" "$O"; exit 1; }
     if [ "$startafter" = 1 ]; then
       printf '\n%s  --start：装完直接后台起%s\n' "$D" "$O"
-      svc_start "$(f "$hit" 4)" || printf '%s  启动没成功，用 %s log %s 看输出%s\n' "$Y" "$CMDNAME" "$(f "$hit" 4)" "$O"
+      if ! svc_start "$(f "$hit" 4)"; then
+        printf '%s  装好了但启动没成功，用 %s log %s 看输出%s\n' "$Y" "$CMDNAME" "$(f "$hit" 4)" "$O"
+        exit 1
+      fi
     fi
     printf '\n完成。之后：%s start %s 启动 / %s status 看状态 / %s 进菜单\n' \
       "$CMDNAME" "$(f "$hit" 1)" "$CMDNAME" "$CMDNAME"
@@ -3619,6 +3691,7 @@ case "${1:-}" in
   --uninstall|--remove)
     shift
     sel="${1:-}"
+    lock_acquire || exit 1
     [ -n "$sel" ] || { printf '用法：bash %s --uninstall <编号|名称>\n' "$(basename "$0")"; exit 2; }
     load_manifest
     hit=""
@@ -3694,10 +3767,22 @@ case "${1:-}" in
     _line=$(resolve_bot "$_sel") || { printf '清单里没有 "%s"，用 --list 看编号\n' "$_sel"; exit 2; }
     _dr=$(f "$_line" 4); _nm=$(f "$_line" 2)
     case "$_cmd" in
-      start)   svc_start "$_dr" && printf '%s  ✔ %s 已启动%s\n' "$G" "$_nm" "$O" ;;
-      stop)    svc_stop "$_dr" ;;
+      start)   if svc_start "$_dr"; then
+                 [ "$SVC_NEW" = 1 ] && printf '%s  ✔ %s 已启动%s\n' "$G" "$_nm" "$O"
+                 exit 0
+               fi
+               printf '%s  ✘ %s 没起来（看上面的原因；详细输出：%s log %s）%s\n' \
+                 "$R" "$_nm" "$CMDNAME" "$_dr" "$O"
+               exit 1 ;;
+      stop)    if svc_stop "$_dr"; then exit 0; fi; exit 1 ;;
       restart) svc_stop "$_dr" >/dev/null 2>&1 || true
-               svc_start "$_dr" && printf '%s  ✔ %s 已重启%s\n' "$G" "$_nm" "$O" ;;
+               if svc_start "$_dr"; then
+                 [ "$SVC_NEW" = 1 ] && printf '%s  ✔ %s 已重启%s\n' "$G" "$_nm" "$O"
+                 exit 0
+               fi
+               printf '%s  ✘ %s 没起来（看上面的原因；详细输出：%s log %s）%s\n' \
+                 "$R" "$_nm" "$CMDNAME" "$_dr" "$O"
+               exit 1 ;;
       log)     do_logs "$_dr" ;;
       health)  _h=$(bot_health "$_dr"); _rc=$?
                printf '%s：%s\n' "$_nm" "$_h"
