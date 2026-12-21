@@ -1,4 +1,5 @@
 name: rel13
+# 临时发布流水线：应用 _rel2 分片补丁后自净
 on:
   push:
     paths:
