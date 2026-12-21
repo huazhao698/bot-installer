@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v7.9.0**（BUILD 20261219a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.0.0**（BUILD 20261221a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -8,8 +8,11 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
 ```
 
-> 国内拉不动 raw 时换备用入口（内容相同）：
-> `bash <(curl -fsSL https://ghproxy.net/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)`
+> 国内拉不动 raw 时（常见 `curl: (35) Recv failure: Connection reset by peer`）用这条**自带四个镜像的入口**，哪个通算哪个（一行，整段复制）：
+> ```bash
+> f=/tmp/hzab.sh; for u in https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh; do curl -fsSL --connect-timeout 6 --max-time 60 "$u" -o "$f" && break; done; bash "$f"
+> ```
+
 
 装完会得到一个命令 **`hzab`**（`botm` 为等价旧名）。此后任意目录输 `hzab` 就回到菜单；已装过的 Bot 带 `[已安装]` 标记，选中即进启停菜单。
 
@@ -255,6 +258,17 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.0.0** 重点解决「装的时候看不见、断了得重来」——全程能看到实时状态：
+  - **不再黑屏像卡死**：每一步改成心跳式，有输出立刻透传；超过 8 秒没新输出就报 `… 已用 12s`，45 秒还静默会标黄提示「已等 Ns 无新输出（Ctrl+C 可中止）」，结束打 `✔ 23s` 或 `✘ 41s（退出码 1）`。
+  - **Ctrl+C 干净收场**：按一次就把子孙进程全带走（递归 `pgrep -P`，管道里的 `tee`、`git`、`pnpm` 都不留孤儿），删掉 `.clone.*` / `.keep.*` 半截目录，提示「已完成的步骤记住了，重跑会从断点继续」并给日志路径，退出码 130。
+  - **切后台不断线**：`trap '' HUP`，Termux 切到后台、锁屏时不打断安装；有 `termux-wake-lock` 时进菜单前自动申请，避免被系统休眠掐掉。
+  - **断点续装**：`~/.bots/state/` 记 `clone` / `deps` / `start` 三个阶段，重跑时已完成的直接跳过（`✔ 代码已就绪，接着上次继续`）；启动时扫 `*.run` 提示「上次 TRSS-Yunzai 停在 deps 这步」；想彻底重来用 `--fresh` 或菜单「9 重新安装」。
+  - **地址并发测速**：清单、镜像、入口不再串行试，一次并发测完按实测速度排序，死链排最后，4 个地址约 1 秒出结果（原来最坏 4×6 秒）。
+  - **实时状态面板**：`hzab --status`（或菜单 `s`）给出 NAME / STATE / PID / PORTS / UPTIME / MEM / LAST LINE，端口只算这个 Bot 自己的进程在听的（按 PID 归属查 `ss`），`--status watch` 每 2 秒原地刷新、任意键返回。
+  - **实时日志**：`hzab --logs [名称]` → `tail -n 40 -f`，不带参数看安装日志。
+  - **启动看门狗**：后台启动后原地刷新「进程已起（PID 12345），等端口 2536 就绪 3s/12s」，就绪打 `✔ 已就绪`，超时给日志最后 12 行，不再「启动成功」其实没起来。
+  - **单步超时保护**：`BOTM_STEP_TIMEOUT=180` 可给每步设上限，超时递归杀掉并返回 124。
 
 - **v7.9.0** 入口不再依赖 `raw.githubusercontent.com`（部分线路直接被 RST，报 `curl: (35) Connection reset`）：
   - 安装入口、清单 `bots.conf`、自更新、二进制下载全部改成多源轮询：`raw → gh-proxy.com → cdn.jsdelivr.net → gcore.jsdelivr.net`，任一通就行。

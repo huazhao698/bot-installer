@@ -12,6 +12,8 @@
 #                                      一条命令直接装（自动确认）
 #    bash bot-install.sh --list        查看清单
 #    bash bot-install.sh --check       环境自检
+#    bash bot-install.sh --status      实时状态（进程/端口/日志），加 watch 每 2 秒刷新
+#    bash bot-install.sh --logs 1      跟看某个 Bot 的实时输出（Ctrl+C 退出）
 #    bash bot-install.sh --verify      检查清单里每个下载地址是否可用
 #    bash bot-install.sh --update      刷新清单
 #    bash bot-install.sh --uninstall 8 删除某个 Bot 的目录
@@ -21,8 +23,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="7.9.0"
-BUILD="20261219a"
+VERSION="8.0.0"
+BUILD="20261221a"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -104,6 +106,152 @@ persist_self(){
   cat "$SELF" > "$SELFCOPY" 2>/dev/null && chmod +x "$SELFCOPY" 2>/dev/null
 }
 
+
+#------------------------------------------------------------
+#  实时运行基础：中断保护 / 断点续装 / 实时探测
+#------------------------------------------------------------
+STATE_DIR="$BASE/state"
+INSTALL_CHILD=""
+mkdir -p "$STATE_DIR" 2>/dev/null
+
+# 断点续装：每个 Bot 记录“已完成哪几步”，断网、断电、切后台被杀之后重跑能接着来
+ph_file(){ printf '%s/%s.done' "$STATE_DIR" "$1"; }
+ph_ok(){ grep -qx -- "$2" "$(ph_file "$1")" 2>/dev/null; }
+ph_add(){ mkdir -p "$STATE_DIR" 2>/dev/null; ph_ok "$1" "$2" || printf '%s\n' "$2" >> "$(ph_file "$1")"; }
+ph_run(){ mkdir -p "$STATE_DIR" 2>/dev/null; printf '%s %s\n' "$2" "$(date +%s)" > "$STATE_DIR/$1.run"; }
+ph_end(){ rm -f "$STATE_DIR/$1.run" 2>/dev/null; }
+ph_clear(){ rm -f "$STATE_DIR/$1.done" "$STATE_DIR/$1.run" 2>/dev/null; }
+
+# 启动时提示“上次装到哪一步就断了”
+resume_hint(){
+  local f d ph ts
+  [ -d "$STATE_DIR" ] || return 0
+  for f in "$STATE_DIR"/*.run; do
+    [ -f "$f" ] || continue
+    d=${f##*/}; d=${d%.run}
+    ph=""; ts=""
+    read -r ph ts _ < "$f" 2>/dev/null || true
+    [ -n "$ph" ] || continue
+    warn "上次「$d」停在 $ph 这步（${ts:+$(date -d "@$ts" '+%m-%d %H:%M' 2>/dev/null || echo 时间未知)}），重跑会跳过已装好的部分"
+  done
+}
+
+# 递归收掉一个进程的所有子孙（管道里的 tee、子进程都要带走，否则会留孤儿占着网络）
+_kill_tree(){
+  local p="$1" c
+  for c in $(pgrep -P "$p" 2>/dev/null); do _kill_tree "$c"; done
+  kill -TERM "$p" 2>/dev/null
+}
+
+# Ctrl+C / kill 时收干净：停掉正在跑的子任务、删掉半截临时目录，并告诉用户能续装
+_hzab_signal(){
+  printf '\n'
+  [ -n "$INSTALL_CHILD" ] && _kill_tree "$INSTALL_CHILD"
+  for c in $(pgrep -P $$ 2>/dev/null); do _kill_tree "$c"; done
+  rm -rf "$BASE"/.clone.* "$BASE"/.keep.* 2>/dev/null
+  printf '%s  ▲ 已中断（%s）。已完成的步骤记住了，重新运行会从断点继续。%s\n' "$Y" "$1" "$O"
+  printf '%s    日志：%s%s\n\n' "$D" "$LOG" "$O"
+  exit 130
+}
+trap '_hzab_signal INT' INT
+trap '_hzab_signal TERM' TERM
+# Termux 切到后台会发 HUP：别让它把正在跑的安装打断
+trap '' HUP
+
+# 端口是否有人监听（优先 ss，没有就 bash 自带 /dev/tcp，不依赖 netstat）
+port_open(){
+  local p="$1"
+  if command -v ss >/dev/null 2>&1; then
+    [ -n "$(ss -lnt 2>/dev/null | awk -v p=":$p" '$4 ~ p"$" {print $4; exit}')" ] && return 0
+  fi
+  (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && { exec 3>&- 2>/dev/null; return 0; }
+  return 1
+}
+
+# 某个 Bot 目录的进程号（run.sh 包装脚本会一直在，node 换了也能找到）
+bot_pid(){
+  local d="$HOME/$1"
+  pgrep -f "$d/run.sh" 2>/dev/null | head -n1
+}
+
+# 这个 Bot 自己在听的端口（按 PID 归属查，不把系统里别人的 8080 算进来）
+bot_ports(){
+  local d="$HOME/$1" pids ports=""
+  pids=$(pgrep -f "$d" 2>/dev/null | paste -sd'|' - 2>/dev/null)
+  if [ -n "$pids" ] && command -v ss >/dev/null 2>&1; then
+    ports=$(ss -lntp 2>/dev/null | grep -E "pid=($pids)," | awk '{print $4}' \
+            | sed 's/.*://' | sort -un | paste -sd',' - 2>/dev/null)
+  fi
+  if [ -z "$ports" ] && port_open 2536; then ports="2536"; fi
+  printf '%s' "$ports"
+}
+
+# 后台起来之后盯一会儿：进程在不在、端口通不通，实时报秒数
+await_up(){
+  local d="$1" lim="${2:-15}" port="${3:-2536}" t=0 pid
+  while [ "$t" -lt "$lim" ]; do
+    pid=$(bot_pid "$d")
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      if port_open "$port"; then
+        printf '\r%s  ✔ 已就绪：PID %s，端口 %s 在听（%ss）%s\n' "$G" "$pid" "$port" "$t" "$O"
+        return 0
+      fi
+      if [ -t 2 ]; then
+        printf '\r%s  … 进程已起（PID %s），等端口 %s 就绪 %ss/%ss%s   ' "$D" "$pid" "$port" "$t" "$lim" "$O"
+      elif [ $((t % 5)) -eq 0 ]; then
+        printf '%s  … 进程已起（PID %s），等端口 %s 就绪 %ss/%ss%s\n' "$D" "$pid" "$port" "$t" "$lim" "$O"
+      fi
+    else
+      if [ -t 2 ]; then
+        printf '\r%s  … 等进程出现 %ss/%ss%s   ' "$D" "$t" "$lim" "$O"
+      elif [ $((t % 5)) -eq 0 ]; then
+        printf '%s  … 等进程出现 %ss/%ss%s\n' "$D" "$t" "$lim" "$O"
+      fi
+    fi
+    sleep 1; t=$((t+1))
+  done
+  printf '\n'
+  pid=$(bot_pid "$d")
+  if [ -n "$pid" ]; then
+    warn "进程在（PID $pid），但 $port 端口还没通；可能仍在加载，看日志确认"
+  else
+    warn "进程没起来，最后 12 行输出："
+    tail -n 12 "$BASE/$d.out" 2>/dev/null | sed 's/^/    /' >&2
+  fi
+  return 1
+}
+
+# 并发测速：一次把所有候选地址测完，按实测速度从快到慢输出（不通的排最后）
+order_urls(){
+  [ "$#" -gt 0 ] || return 1
+  local tmpd="$BASE/.probe" u i=0 f code sp
+  rm -rf "$tmpd"; mkdir -p "$tmpd" 2>/dev/null || { printf '%s\n' "$@"; return 0; }
+  for u in "$@"; do
+    i=$((i+1))
+    printf '%s' "$u" > "$tmpd/$i.url"
+    ( r=$(curl -o /dev/null -sL -m 5 --connect-timeout 3 \
+            -w '%{http_code} %{speed_download}' "$u" 2>/dev/null)
+      printf '%s\n' "$r" > "$tmpd/$i.sp" ) &
+  done
+  wait
+  for f in "$tmpd"/*.sp; do
+    [ -f "$f" ] || continue
+    i=${f##*/}; i=${i%.sp}
+    code=""; sp=0
+    read -r code sp < "$f" 2>/dev/null || true
+    case "$code" in
+      200|206) printf '%s %s\n' "${sp%%.*}" "$i" ;;
+    esac
+  done | sort -rn -k1 | while read -r sp i; do cat "$tmpd/$i.url"; printf '\n'; done
+  i=0
+  for u in "$@"; do
+    i=$((i+1))
+    code=""
+    read -r code _ < "$tmpd/$i.sp" 2>/dev/null || true
+    case "$code" in 200|206) ;; *) printf '%s\n' "$u" ;; esac
+  done
+  rm -rf "$tmpd"
+}
 
 #------------------------------------------------------------
 #  平台识别：Android / Linux / macOS / Windows-MSYS2 / WSL
@@ -291,10 +439,25 @@ termux_repo_fast(){
   [ -n "${PREFIX:-}" ] || return 0
   cur=$(termux_repo_current)
   [ -n "$cur" ] || return 0
+  # 三个镜像并发测，最多 6 秒出全部结果（串行要 18 秒，用户会以为卡住）
+  local tmpd="$BASE/.mspeed" i=0 u2
+  rm -rf "$tmpd"; mkdir -p "$tmpd" 2>/dev/null
   for m in $TERMUX_MIRRORS; do
-    sp=$(termux_mirror_speed "$m")
-    [ "$sp" -gt "$best_sp" ] 2>/dev/null && { best="$m"; best_sp="$sp"; }
+    i=$((i+1))
+    printf '%s' "$m" > "$tmpd/$i.url"
+    ( termux_mirror_speed "$m" > "$tmpd/$i.sp" 2>/dev/null ) &
   done
+  wait
+  i=0
+  for m in $TERMUX_MIRRORS; do
+    i=$((i+1))
+    sp=""
+    read -r sp < "$tmpd/$i.sp" 2>/dev/null || true
+    case "$sp" in ''|*[!0-9]*) sp=0 ;; esac
+    u2=$(cat "$tmpd/$i.url" 2>/dev/null || echo "$m")
+    [ "$sp" -gt "$best_sp" ] 2>/dev/null && { best="$u2"; best_sp="$sp"; }
+  done
+  rm -rf "$tmpd"
   [ -n "${best:-}" ] || return 0
   [ "$best_sp" -lt 20000 ] 2>/dev/null && return 0   # 镜像也慢，别折腾
   case "$cur" in "$best"*) return 0 ;; esac
@@ -379,6 +542,10 @@ preflight(){
   [ "$DRYRUN" = 1 ] && return 0
   # 国内网络下 Termux 官方源常见"能连、几 KB/s"，先把源换快，后面每一步都不再干等
   termux_repo_fast
+  # Termux 切后台/锁屏会掐掉下载，申请唤醒锁就不打断了
+  if [ "$OS" = termux ] && command -v termux-wake-lock >/dev/null 2>&1; then
+    termux-wake-lock 2>/dev/null && ok "已拿唤醒锁（切后台也不会断下载）"
+  fi
   for t in curl git; do
     command -v "$t" >/dev/null 2>&1 || miss+=("$t")
   done
@@ -755,7 +922,7 @@ ask(){
 STEPI=0
 step(){
   local t="$1"; shift
-  local cmdstr t0 dt rc
+  local cmdstr t0 dt rc pid sz now stalls=0 timedout=0 limit="${BOTM_STEP_TIMEOUT:-0}"
   cmdstr=$(printf '%s ' "$@")
   STEPI=$((STEPI+1))
   printf '\n%s  ▶ %s%02d%s  %s%s%s\n' "$C" "$D" "$STEPI" "$O" "$W" "$t" "$O" >&2
@@ -765,11 +932,37 @@ step(){
     return 0
   fi
   t0=$SECONDS
-  "$@" 2>&1 | tee -a "$LOG"
-  rc=${PIPESTATUS[0]}
+  # 后台跑 + 实时盯：有输出就直接给用户看，长时间没输出就报秒数，绝不“黑屏像卡死”
+  ( "$@" 2>&1 | tee -a "$LOG"; exit "${PIPESTATUS[0]}" ) &
+  pid=$!
+  INSTALL_CHILD=$pid
+  sz=$(wc -c <"$LOG" 2>/dev/null || echo 0)
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    now=$(wc -c <"$LOG" 2>/dev/null || echo 0)
+    if [ "$now" -gt "$sz" ]; then sz=$now; stalls=0; else stalls=$((stalls+1)); fi
+    dt=$((SECONDS-t0))
+    if [ $((stalls % 8)) -eq 0 ] && [ "$stalls" -gt 0 ]; then
+      if [ "$stalls" -ge 45 ]; then
+        printf '%s       … 已等 %ss 无新输出（Ctrl+C 可中止，细节见 %s）%s\n' "$Y" "$dt" "$LOG" "$O" >&2
+      else
+        printf '%s       … 已用 %ss%s\n' "$D" "$dt" "$O" >&2
+      fi
+    fi
+    if [ "$limit" -gt 0 ] 2>/dev/null && [ "$dt" -ge "$limit" ]; then
+      printf '%s       ✘ 超过 %ss 没完成，已中止（细节见 %s）%s\n' "$R" "$limit" "$LOG" "$O" >&2
+      timedout=1
+      _kill_tree "$pid"; sleep 1; _kill_tree "$pid"
+      break
+    fi
+  done
+  wait "$pid" 2>/dev/null
+  rc=$?
+  INSTALL_CHILD=""
   dt=$((SECONDS-t0))
+  if [ "$timedout" = 1 ]; then return 124; fi
   if [ "$rc" = 0 ]; then printf '%s       ✔ %ss%s\n' "$D" "$dt" "$O" >&2
-  else printf '%s       ✘ %ss%s\n' "$R" "$dt" "$O" >&2; fi
+  else printf '%s       ✘ %ss（退出码 %s）%s\n' "$R" "$dt" "$rc" "$O" >&2; fi
   return "$rc"
 }
 
@@ -842,7 +1035,11 @@ load_manifest(){
     return 0
   fi
   if [ "$DRYRUN" != 1 ] && command -v curl >/dev/null 2>&1; then
-    for u in "${MANIFEST_URLS[@]}"; do
+    # 先并发测一遍速再按快慢取：被 RST 的线路不用白等它超时
+    local -a _mu=()
+    while IFS= read -r u; do [ -n "$u" ] && _mu+=("$u"); done < <(order_urls "${MANIFEST_URLS[@]}")
+    [ "${#_mu[@]}" -gt 0 ] || _mu=("${MANIFEST_URLS[@]}")
+    for u in "${_mu[@]}"; do
       if curl -fsSL --connect-timeout 6 --max-time 12 -o "$tmp" "$u" 2>/dev/null \
          && parse_manifest "$tmp"; then
         cp -f "$tmp" "$MANIFEST_CACHE" 2>/dev/null
@@ -888,6 +1085,7 @@ rm_bot_dir(){
     return 1
   fi
   rm -rf "${HOME:?}/$d"
+  ph_clear "$d"
 }
 
 
@@ -1271,13 +1469,31 @@ write_start(){
 #  各类型安装器
 #------------------------------------------------------------
 inst_node(){
-  local name="$1" dir="$2" repos="$3" entry="" startcmd="" rs=""
+  local name="$1" dir="$2" repos="$3" entry="" startcmd="" rs="" fresh="${BOTM_FRESH:-0}"
   need git git; ensure_node; ensure_pnpm
-  clone_repo "$dir" "$repos"
+  # 断点续装：上次代码已经拉完就直接用，不再整包重下一遍
+  if [ "$DRYRUN" != 1 ] && [ "$fresh" != 1 ] && ph_ok "$dir" clone && [ -f "$HOME/$dir/package.json" ]; then
+    ok "代码已就绪，接着上次继续（跳过拉取）"
+  else
+    ph_run "$dir" clone
+    clone_repo "$dir" "$repos"
+    ph_add "$dir" clone
+    ph_end "$dir"
+  fi
   if [ "$DRYRUN" != 1 ]; then cd "$HOME/$dir" || die "进不去 ~/$dir"; fi
   if [ "$DRYRUN" = 1 ] || [ -f package.json ]; then
-    say "安装 Node 依赖（首次较慢，可用 Ctrl+C 中止后重跑）"
-    pnpm_install "$HOME/$dir" || warn "依赖安装有报错，可进目录手动 pnpm i 再试"
+    if [ "$DRYRUN" != 1 ] && [ "$fresh" != 1 ] && ph_ok "$dir" deps && [ -d "$HOME/$dir/node_modules" ]; then
+      ok "依赖已装好，接着上次继续（跳过 pnpm i）"
+    else
+      say "安装 Node 依赖（首次较慢；Ctrl+C 中止后重跑会从这一步接着装）"
+      ph_run "$dir" deps
+      if pnpm_install "$HOME/$dir"; then
+        ph_add "$dir" deps
+        ph_end "$dir"
+      else
+        warn "依赖安装有报错，可进目录手动 pnpm i 再试（重跑会跳过已下好的包）"
+      fi
+    fi
   fi
   if [ "$DRYRUN" = 1 ]; then
     # 模拟模式下没克隆仓库，按项目实际入口给个接近真实的命令
@@ -1297,6 +1513,7 @@ inst_node(){
   esac
   if [ -n "$entry" ]; then startcmd="node $entry"; else startcmd="pnpm start"; fi
   write_start "$dir" "$startcmd" "$rs"
+  [ "$DRYRUN" = 1 ] || ph_add "$dir" start
   ok "启动脚本：~/$dir/start.sh（实际执行：$startcmd）"
 }
 
@@ -2168,6 +2385,7 @@ bot_menu(){
       6 "查看启动脚本" \
       7 "查看使用教程" \
       8 "装成系统服务（Linux 服务器）" \
+      s "实时状态（进程 / 端口 / 内存 / 最后输出）" \
       9 "重新安装（拉最新代码、重装依赖）" \
       d "删除这个 Bot" \
       0 "返回上级") || return
@@ -2192,10 +2410,12 @@ bot_menu(){
              else
                warn "tmux 会话没起来，改用 nohup 常驻"
                nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 &
+               await_up "$2" 12 >&2 || true
                msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"
              fi
            else
              nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 &
+             await_up "$2" 12 >&2 || true
              msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"
            fi
          else warn "没有 start.sh"; fi ;;
@@ -2216,6 +2436,7 @@ bot_menu(){
          elif command -v tmux >/dev/null 2>&1 && tmux has-session -t bot 2>/dev/null; then
            cls; tmux capture-pane -p -t bot -S -60; printf '\n%s按回车返回%s' "$Y" "$O"; read -r _
          else warn "暂无输出，可能还没启动过" ; fi ;;
+      s|S) do_status "" "$2" ;;
       5) proto_menu ;;
       6) if [ -f "$dir/start.sh" ]; then cls; cat "$dir/start.sh"; printf '\n%s按回车返回%s' "$Y" "$O"; read -r _
          else warn "还没有 start.sh"; fi ;;
@@ -2227,7 +2448,11 @@ bot_menu(){
          for r in "${BOTS[@]}"; do
            [ "$(f "$r" 4)" = "$2" ] && { rl="$r"; break; }
          done
-         if [ -n "$rl" ]; then do_install "$rl"; else warn "清单里找不到 $name，无法重装"; fi ;;
+         if [ -n "$rl" ]; then
+           ph_clear "$2"
+           local _of="${BOTM_FRESH:-0}"
+           BOTM_FRESH=1; do_install "$rl"; BOTM_FRESH="$_of"
+         else warn "清单里找不到 $name，无法重装"; fi ;;
       d|D) if confirm "删除 $name" "将删除目录 $dir\n不可恢复，确定？"; then
            rm_bot_dir "$2" && ok "已删除"; return
          fi ;;
@@ -2635,6 +2860,85 @@ proto_menu(){
 #------------------------------------------------------------
 #  环境自检
 #------------------------------------------------------------
+#------------------------------------------------------------
+#  实时状态：进程 / 端口 / 内存 / 最后一行输出
+#  参数：watch 循环刷新；第二个参数只显示某个目录
+#------------------------------------------------------------
+do_status(){
+  local mode="${1:-}" only="${2:-}" l nm dr pid st port rss last up
+  while true; do
+    cls
+    banner "运行状态 · $(date +%H:%M:%S)"
+    printf '  %-16s %-6s %-8s %-14s %-9s %-5s %s\n' "NAME" "STATE" "PID" "PORTS" "UPTIME" "MEM" "LAST LINE" >&2
+    printf '  %s─────────────────────────────────────────────────────────────────%s\n' "$D" "$O" >&2
+    local any=0
+    for l in "${BOTS[@]}"; do
+      nm=$(f "$l" 2); dr=$(f "$l" 4)
+      [ -n "$only" ] && [ "$dr" != "$only" ] && continue
+      [ -d "$HOME/$dr" ] || continue
+      any=1
+      pid=$(bot_pid "$dr")
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        st="${G}运行中${O}"
+        up=$(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ')
+        rss=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')
+        case "$rss" in
+          ''|*[!0-9]*) rss="-" ;;
+          *) if [ "$rss" -ge 1024 ]; then rss="$((rss/1024))M"; else rss="${rss}K"; fi ;;
+        esac
+        port=$(bot_ports "$dr")
+        [ -n "$port" ] || port="-"
+        [ -n "$up" ] || up="-"
+      else
+        st="${D}已停止${O}"; pid="-"; up="-"; port="-"; rss="-"
+      fi
+      last=$(tail -n 1 "$BASE/$dr.out" 2>/dev/null | tr -d '\r')
+      [ -n "$last" ] || last="（还没输出）"
+      printf '  %-16s %s %-8s %-14s %-9s %-5s %s%s%s\n' "$nm" "$st" "$pid" "$port" "$up" "$rss" "$D" "$last" "$O" >&2
+    done
+    [ "$any" = 1 ] || printf '  %s还没有装任何 Bot%s\n' "$D" "$O" >&2
+    printf '\n  %sSTATE：运行中 / 已停止；PORTS 只算这个 Bot 自己的进程在听的（2536 是 OneBot 接口）%s\n' "$D" "$O" >&2
+    if [ "$mode" = watch ]; then
+      printf '\n%s  每 2 秒刷新 · 按任意键返回%s' "$D" "$O" >&2
+      if [ ! -t 0 ]; then
+        # 非交互（被脚本/管道调用）时不能死循环，刷 3 次就收
+        _wd=$(( ${_wd:-0} + 1 ))
+        [ "$_wd" -ge 3 ] && { printf '\n'; return 0; }
+        sleep 2
+      elif read -t 2 -rsn1 _ 2>/dev/null; then
+        printf '\n'; return 0
+      fi
+    else
+      printf '\n%s  按回车返回%s' "$Y" "$O" >&2
+      read -r _ || true
+      return 0
+    fi
+  done
+}
+
+# 跟看日志：不带参数看安装日志，带参数看某个 Bot 的运行输出
+do_logs(){
+  local d="${1:-}" f l nm dr
+  if [ -n "$d" ]; then
+    if [ ! -f "$BASE/$d.out" ]; then
+      for l in "${BOTS[@]}"; do
+        nm=$(f "$l" 2); dr=$(f "$l" 4)
+        if [ "$d" = "$nm" ] || [ "$d" = "$dr" ]; then d="$dr"; break; fi
+      done
+    fi
+    f="$BASE/$d.out"
+  else
+    f="$LOG"
+  fi
+  if [ ! -f "$f" ]; then
+    printf '%s没有日志文件：%s%s\n' "$R" "$f" "$O"
+    return 1
+  fi
+  cls
+  printf '%s  实时日志 · %s（Ctrl+C 退出）%s\n\n' "$D" "$f" "$O"
+  tail -n 40 -f "$f"
+}
+
 do_check(){
   local _mode
   cls
@@ -2791,6 +3095,7 @@ case "${1:-}" in
       case "$1" in
         --qq)       qqarg="${2:-}";   shift 2 2>/dev/null || shift ;;
         --password) passarg="${2:-}"; shift 2 2>/dev/null || shift ;;
+        --fresh)    export BOTM_FRESH=1; shift ;;
         -*)         shift ;;
         *)          sel="$1"; shift ;;
       esac
@@ -2833,6 +3138,10 @@ case "${1:-}" in
     fi
     exit 0 ;;
   --check|-c) do_check; exit 0 ;;
+  --status|-s|--ps) load_manifest; do_status "${2:-}"; exit 0 ;;
+  --logs|-g)
+    load_manifest; shift
+    do_logs "${1:-}"; exit 0 ;;
   --version|-v) echo "$NAME v$VERSION ($BUILD)"; exit 0 ;;
   --help|-h)
     do_list
@@ -2840,6 +3149,9 @@ case "${1:-}" in
     printf '  bash %s --install 8 --qq 123456  一条命令直接装（自动确认）\n' "$(basename "$0")"
     printf '  bash %s --list                  查看支持列表\n' "$(basename "$0")"
     printf '  bash %s --check                 环境自检\n' "$(basename "$0")"
+    printf '  bash %s --status [watch]        实时状态：进程/端口/内存/最后输出\n' "$(basename "$0")"
+    printf '  bash %s --logs [8|go-cqhttp]    跟看日志（不带参数看安装日志）\n' "$(basename "$0")"
+    printf '  bash %s --install 1 --fresh     忽略续装状态，从头重装\n' "$(basename "$0")"
     printf '  bash %s --verify                检查清单地址是否可用\n' "$(basename "$0")"
     printf '  bash %s --update                刷新清单\n' "$(basename "$0")"
     printf '  bash %s --self-update           更新脚本自身\n' "$(basename "$0")"
@@ -2882,6 +3194,7 @@ else
   fi
 fi
 trim_log
+resume_hint
 load_manifest
 [ "$DRYRUN" = 1 ] || preflight
 printf '%s  Bot 安装管理器 v%s%s %s·%s %s%s%s\n' "$D" "$VERSION" "$O" "$D" "$O" "$D" "$OSNAME" "$O"
@@ -2895,6 +3208,7 @@ while true; do
     inst=0; [ -d "$HOME/$dr" ] && { inst=1; ninst=$((ninst+1)); }
     items+=("$id" "$nm|$kd|$dr|$inst")
   done
+  items+=("s" "运行状态（进程 / 端口 / 日志，实时刷新）")
   items+=("p" "协议端管理（接 QQ / 多平台）")
   items+=("l" "查看 Bot 清单（含地址与类型）")
   items+=("u" "刷新 Bot 清单")
@@ -2907,6 +3221,7 @@ while true; do
   case "$CHOOSE" in
     0) exit 0 ;;
     u|U) load_manifest; msg "清单" "来源：$MANIFEST_SRC\n条目：${#BOTS[@]} 个"; continue ;;
+    s|S) do_status watch; continue ;;
     p|P) proto_menu; continue ;;
     c|C) do_check; continue ;;
     l|L) cls; do_list; msg "清单" "来源：$MANIFEST_SRC\n\n远端清单改了不用更新脚本，重启脚本就会拉到新地址"; continue ;;
