@@ -17,14 +17,15 @@
 #    bash bot-install.sh --verify      检查清单里每个下载地址是否可用
 #    bash bot-install.sh --update      刷新清单
 #    bash bot-install.sh --uninstall 8 删除某个 Bot 的目录
-#    bash bot-install.sh --self-update 更新脚本自身
+#    bash bot-install.sh --self-update 更新脚本自身（比对 version 里的 md5，防半截文件）
+#    bash bot-install.sh start 1        直接后台启动某个 Bot（stop/restart/log/health 同理）
 #    DRYRUN=1 bash bot-install.sh      只打印将执行的命令
 #  菜单里 p = 协议端管理：装 go-cqhttp / 配 Milky、Satori / 链路自检
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.0.0"
-BUILD="20261221a"
+VERSION="8.1.0"
+BUILD="20261222b"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -169,9 +170,30 @@ port_open(){
 }
 
 # 某个 Bot 目录的进程号（run.sh 包装脚本会一直在，node 换了也能找到）
+# 从"谁在监听这个端口"反查 PID：run.sh 里 exec 换掉进程名、又没有 pid 文件时的兜底
+pid_by_port(){
+  local port="$1" p=""
+  if command -v ss >/dev/null 2>&1; then
+    p=$(ss -lptnH "sport = :$port" 2>/dev/null | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | head -n1)
+  fi
+  if [ -z "$p" ] && command -v lsof >/dev/null 2>&1; then
+    p=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -n1)
+  fi
+  printf '%s' "$p"
+}
+
 bot_pid(){
-  local d="$HOME/$1"
-  pgrep -f "$d/run.sh" 2>/dev/null | head -n1
+  local d="$HOME/$1" p=""
+  # 1) run.sh 自己写的 pid 文件最可靠（exec 换进程名后按名字就找不到了）
+  if [ -s "$d/.run.pid" ]; then
+    p=$(head -n1 "$d/.run.pid" 2>/dev/null)
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null || p=""
+  fi
+  # 2) 再按命令行找 run.sh
+  [ -n "$p" ] || p=$(pgrep -f "$d/run.sh" 2>/dev/null | head -n1)
+  # 3) run.sh 里 exec 掉了（比如直接 exec node），按目录路径兜底
+  [ -n "$p" ] || p=$(pgrep -f "$d/" 2>/dev/null | head -n1)
+  printf '%s' "$p"
 }
 
 # 这个 Bot 自己在听的端口（按 PID 归属查，不把系统里别人的 8080 算进来）
@@ -186,14 +208,102 @@ bot_ports(){
   printf '%s' "$ports"
 }
 
+# 文件 md5（Termux 上是 md5sum，macOS 是 md5，两者都要认）
+md5of(){
+  if command -v md5sum >/dev/null 2>&1; then md5sum "$1" 2>/dev/null | cut -c1-32
+  elif command -v md5 >/dev/null 2>&1; then md5 -q "$1" 2>/dev/null
+  fi
+}
+
+# 取一个地址的 HTTP 状态码；不通返回 000，最多等 3 秒，绝不拖住主流程
+http_status(){
+  local u="$1" c=""
+  command -v curl >/dev/null 2>&1 && c=$(curl -o /dev/null -sS -m 3 -w '%{http_code}' "$u" 2>/dev/null)
+  printf '%s' "${c:-000}"
+}
+
+# 这个 Bot 到底活没活：端口在听 + /status 有 2xx 才算真的就绪
+# 返回 0=健康 1=没起 2=端口在听但接口没响应 3=端口在听但接口报错
+bot_health(){
+  local dr="$1" port="${2:-2536}" code
+  port_open "$port" || { printf '端口 %s 未监听' "$port"; return 1; }
+  code=$(http_status "http://127.0.0.1:$port/status")
+  case "$code" in
+    2*)  printf 'HTTP %s，接口正常' "$code"; return 0 ;;
+    000) printf '端口 %s 在听，/status 无响应（可能还在加载或没扫码）' "$port"; return 2 ;;
+    *)   printf '端口 %s 在听，/status 返回 %s' "$port" "$code"; return 3 ;;
+  esac
+}
+
+# 按 编号 / 名称 / 目录名 找一行清单
+resolve_bot(){
+  local sel="$1" l
+  for l in "${BOTS[@]}"; do
+    if [ "$(f "$l" 1)" = "$sel" ] || [ "$(f "$l" 2)" = "$sel" ] || [ "$(f "$l" 4)" = "$sel" ]; then
+      printf '%s' "$l"; return 0
+    fi
+  done
+  return 1
+}
+
+# 停一个 Bot：先整棵树 TERM，6 秒不退再 KILL，最后确认确实没了
+svc_stop(){
+  local dr="$1" pid i
+  pid=$(bot_pid "$dr")
+  [ -n "$pid" ] || pid=$(pid_by_port "$PROTO_API_PORT")
+  if [ -z "$pid" ]; then
+    printf '%s  %s 本来就没在跑%s\n' "$D" "$dr" "$O" >&2
+    return 1
+  fi
+  printf '%s  正在停止 %s（PID %s）…%s\n' "$D" "$dr" "$pid" "$O" >&2
+  _kill_tree "$pid"
+  for i in 1 2 3 4 5 6; do
+    sleep 1
+    _alive=$(bot_pid "$dr")
+    [ -n "$_alive" ] || { port_open "$PROTO_API_PORT" && _alive="port"; }
+    [ -z "$_alive" ] && break
+    [ "$i" = 6 ] && pkill -KILL -f "$HOME/$dr/run.sh" 2>/dev/null
+  done
+  rm -f "$HOME/$dr/.run.pid" 2>/dev/null
+  if [ -z "$(bot_pid "$dr")" ] && ! port_open "$PROTO_API_PORT"; then
+    printf '%s  ✔ 已停止：%s%s\n' "$G" "$dr" "$O" >&2
+    return 0
+  fi
+  printf '%s  ✘ 停不下来，手动执行：pkill -9 -f "%s"%s\n' "$R" "$HOME/$dr/run.sh" "$O" >&2
+  return 1
+}
+
+# 后台起一个 Bot：setsid 脱离终端，输出追加到 ~/.bots/<dir>.out，起来后盯端口
+svc_start(){
+  local dr="$1" pid
+  [ -f "$HOME/$dr/run.sh" ] || { printf '%s  %s 没有 run.sh，先重新安装%s\n' "$R" "$dr" "$O" >&2; return 1; }
+  pid=$(bot_pid "$dr")
+  [ -n "$pid" ] || pid=$(pid_by_port "$PROTO_API_PORT")
+  if [ -n "$pid" ]; then
+    printf '%s  %s 已在运行（PID %s）%s\n' "$G" "$dr" "$pid" "$O" >&2
+    return 0
+  fi
+  mkdir -p "$BASE"
+  # 上一轮日志留一份 .out.1，本次干净开写，状态页 LAST LINE 不会读到旧错误
+  [ -s "$BASE/$dr.out" ] && mv -f "$BASE/$dr.out" "$BASE/$dr.out.1" 2>/dev/null
+  # 整段整体后台化：父 shell 立刻返回，子进程换新会话继续跑，关终端也不受影响
+  ( cd "$HOME/$dr" && exec setsid bash "$HOME/$dr/run.sh" \
+      >>"$BASE/$dr.out" 2>&1 < /dev/null ) >/dev/null 2>&1 &
+  sleep 1
+  await_up "$dr" 20 2536
+}
+
 # 后台起来之后盯一会儿：进程在不在、端口通不通，实时报秒数
 await_up(){
   local d="$1" lim="${2:-15}" port="${3:-2536}" t=0 pid
   while [ "$t" -lt "$lim" ]; do
     pid=$(bot_pid "$d")
+    [ -n "$pid" ] || pid=$(pid_by_port "$port")
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       if port_open "$port"; then
+        local hx=""; hx=$(bot_health "$d" "$port" 2>/dev/null || true)
         printf '\r%s  ✔ 已就绪：PID %s，端口 %s 在听（%ss）%s\n' "$G" "$pid" "$port" "$t" "$O"
+        [ -n "$hx" ] && printf '%s     %s%s\n' "$D" "$hx" "$O"
         return 0
       fi
       if [ -t 2 ]; then
@@ -201,6 +311,12 @@ await_up(){
       elif [ $((t % 5)) -eq 0 ]; then
         printf '%s  … 进程已起（PID %s），等端口 %s 就绪 %ss/%ss%s\n' "$D" "$pid" "$port" "$t" "$lim" "$O"
       fi
+    elif port_open "$port"; then
+      # 端口已经在听，只是没认出 PID（exec / 权限限制），一样算起来了
+      local hx2=""; hx2=$(bot_health "$d" "$port" 2>/dev/null || true)
+      printf '\r%s  ✔ 已就绪：端口 %s 在听（%ss，按端口确认）%s\n' "$G" "$port" "$t" "$O"
+      [ -n "$hx2" ] && printf '%s     %s%s\n' "$D" "$hx2" "$O"
+      return 0
     else
       if [ -t 2 ]; then
         printf '\r%s  … 等进程出现 %ss/%ss%s   ' "$D" "$t" "$lim" "$O"
@@ -1150,8 +1266,17 @@ cn_pref(){ [ "$OS" = termux ] || [ "${BOTM_CN:-0}" = 1 ]; }
 
 # git 自己不看速度，国内链路常是"卡十分钟再报 RPC failed"，这里强制低速即断，
 # 并且默认走 HTTP/1.1（部分代理下 HTTP/2 会中途断流）
+# github 地址改写成加速前缀（gh-proxy 支持 git clone；Termux 直连 github 常被重置）
+mirror_clone_url(){
+  local u="$1"
+  case "$u" in
+    https://github.com/*) printf 'https://gh-proxy.com/%s' "$u" ;;
+    *) printf '' ;;
+  esac
+}
+
 git_clone(){
-  GIT_HTTP_LOW_SPEED_LIMIT=3072 GIT_HTTP_LOW_SPEED_TIME=15 GIT_TERMINAL_PROMPT=0 \
+  GIT_HTTP_LOW_SPEED_LIMIT=${BOTM_GIT_LOW:-3072} GIT_HTTP_LOW_SPEED_TIME=${BOTM_GIT_LOWTIME:-15} GIT_TERMINAL_PROMPT=0 \
   git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 \
       clone --depth 1 --progress "$1" "$2"
 }
@@ -1383,6 +1508,13 @@ py_pip(){
 #------------------------------------------------------------
 #  仓库拉取（多源回退 + 落地校验）
 #------------------------------------------------------------
+# 从 "url1;url2;url3" 里取第一个地址（run.sh 自愈用，不参与轮询）
+first_repo(){
+  local list="$1" IFS=';'
+  for u in $list; do [ -n "$u" ] && { printf '%s' "$u"; return 0; }; done
+  return 1
+}
+
 clone_repo(){
   local name="$1" dest="$HOME/$1" repos="$2" u tmp keep
   safe_dir "$name" || die "清单里的目录名不安全：[$name]，已中止"
@@ -1396,12 +1528,17 @@ clone_repo(){
       [ -e "$dest/$k" ] && cp -R "$dest/$k" "$keep/$k" 2>/dev/null
     done
   fi
-  local IFS=';'
+  local IFS=';' tries="${BOTM_CLONE_TRIES:-2}" mir="" try
   for u in $repos; do
     [ -n "$u" ] || continue
+    [ -n "$mir" ] || mir=$(mirror_clone_url "$u")
     tmp="$BASE/.clone.$$"
     rm -rf "$tmp"
-    step "拉取代码：$u" git_clone "$u" "$tmp"
+    for try in $(seq 1 "$tries"); do
+      [ "$try" -gt 1 ] && { warn "同一源第 $try 次重试（网络抖动很常见）"; sleep 2; rm -rf "$tmp"; }
+      step "拉取代码：$u" git_clone "$u" "$tmp"
+      [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ] && break
+    done
     if [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
       rm -rf "$dest.old.$$"
       [ -d "$dest" ] && mv "$dest" "$dest.old.$$"
@@ -1425,6 +1562,30 @@ clone_repo(){
     rm -rf "$tmp"
     warn "该源未落地，换下一个"
   done
+  # 所有直连都失败：把 github 源套上加速前缀再试一轮（真机最常见的就是 github 被重置）
+  if [ -n "$mir" ]; then
+    warn "直连全失败，改用加速镜像重试：${mir}"
+    tmp="$BASE/.clone.$$"; rm -rf "$tmp"
+    step "镜像拉取代码" git_clone "$mir" "$tmp"
+    if [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
+      rm -rf "$dest.old.$$"
+      [ -d "$dest" ] && mv "$dest" "$dest.old.$$"
+      if mv "$tmp" "$dest"; then
+        rm -rf "$dest.old.$$"
+        local k
+        for k in config config.yml appsettings.json .env; do
+          [ -e "$keep/$k" ] || continue
+          cp -R "$keep/$k" "$dest/$k" 2>/dev/null
+        done
+        rm -rf "$keep"; unset IFS
+        ok "代码已就位（走镜像，旧配置已保留）"
+        return 0
+      fi
+      [ -d "$dest.old.$$" ] && mv "$dest.old.$$" "$dest"
+      rm -rf "$tmp"
+    fi
+    rm -rf "$tmp"
+  fi
   unset IFS
   rm -rf "$keep"
   die "所有代码源均失败，请检查网络（原有安装未被删除）"
@@ -1437,13 +1598,31 @@ bash_shebang(){
 }
 
 write_start(){
-  local dir="$HOME/$1" cmd="$2" need_redis="${3:-}" pre="${NODE_PREFIX_LINE:-}"
+  local dir="$HOME/$1" cmd="$2" need_redis="${3:-}" repo="${4:-}" pre="${NODE_PREFIX_LINE:-}"
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 写 start.sh：%s%s\n' "$D" "$cmd" "$O" >&2; return 0; }
   {
     bash_shebang
     # shellcheck disable=SC2016  # 这段是写进 start.sh 的原文，$0 要保留到目标脚本里再展开
     printf 'cd "$(dirname "$0")" || exit 1\n'
+    # 记下自己的 PID，方便 hzab status / stop 精确找到进程（exec 换名后也找得到）
+    # shellcheck disable=SC2016
+    printf 'echo $$ > "$(dirname "$0")/.run.pid"\n'
     [ -n "$pre" ] && printf '%s\n' "$pre"
+    # 自愈：代码目录被删/拉取中断/依赖被清时，启动前自己补回来，不用重新装一遍
+    if [ -n "$repo" ]; then
+      printf 'if [ ! -e package.json ] && [ ! -e bot.py ] && [ ! -e main.go ] && [ ! -e go.mod ]; then\n'
+      printf '  echo "代码目录不完整，自动重新拉取…"\n'
+      printf '  git clone --depth 1 %s . || { echo "拉取失败，检查网络后重跑本脚本"; exit 1; }\n' "$repo"
+      printf 'fi\n'
+      case "$cmd" in
+        *pnpm*|*node\ .*|*node\ *)
+          printf 'if [ ! -d node_modules ]; then\n'
+          printf '  echo "依赖缺失，自动安装（几分钟）…"\n'
+          printf '  pnpm i%s || { echo "依赖安装失败"; exit 1; }\n' \
+                 "${NPM_REGISTRY:+ --registry=$NPM_REGISTRY}"
+          printf 'fi\n' ;;
+      esac
+    fi
     if [ "$need_redis" = redis ]; then
       printf '# 每次启动前确保 redis 在跑（Yunzai 系没有 redis 会直接退出）\n'
       printf 'if command -v redis-server >/dev/null 2>&1; then\n'
@@ -1512,7 +1691,7 @@ inst_node(){
     *) rs="" ;;
   esac
   if [ -n "$entry" ]; then startcmd="node $entry"; else startcmd="pnpm start"; fi
-  write_start "$dir" "$startcmd" "$rs"
+  write_start "$dir" "$startcmd" "$rs" "$(first_repo "$repos" 2>/dev/null)"
   [ "$DRYRUN" = 1 ] || ph_add "$dir" start
   ok "启动脚本：~/$dir/start.sh（实际执行：$startcmd）"
 }
@@ -1615,9 +1794,9 @@ inst_py(){
   # 入口：根目录 bot.py 优先（LittlePaimon 固定 bot.py）；Zhenxun 没有 __main__.py，
   # 必须走 CLI 模块 zhenxun.cli
   if [ -f "$HOME/$dir/bot.py" ] || [ "$name" = "LittlePaimon" ]; then
-    write_start "$dir" '.venv/bin/python bot.py'
+    write_start "$dir" '.venv/bin/python bot.py' "" "$(first_repo "$repos" 2>/dev/null)"
   else
-    write_start "$dir" '.venv/bin/python -m zhenxun.cli'
+    write_start "$dir" '.venv/bin/python -m zhenxun.cli' "" "$(first_repo "$repos" 2>/dev/null)"
   fi
 }
 
@@ -1631,7 +1810,7 @@ inst_go(){
     step "拉取 Go 依赖（镜像）" env GOPROXY=https://goproxy.cn,direct go mod download \
       || warn "Go 依赖仍失败，手动设 GOPROXY 后重试"
   fi
-  write_start "$dir" 'go run .'
+  write_start "$dir" 'go run .' "" "$(first_repo "$repos" 2>/dev/null)"
   [ -f "$HOME/$dir/main.go" ] || warn "ZeroBot 是框架，没有 main.go，要先自己写入口才能 go run ."
 }
 
@@ -1651,7 +1830,7 @@ inst_gobuild(){
       || warn "go generate 有报错，编译可能失败"
   fi
   step "编译二进制" go build -o bot . || die "编译失败，看上面的报错"
-  write_start "$dir" "./bot"
+  write_start "$dir" "./bot" "" "$(first_repo "$repos" 2>/dev/null)"
   ok "已编译：~/$dir/bot"
 }
 
@@ -2878,6 +3057,7 @@ do_status(){
       [ -d "$HOME/$dr" ] || continue
       any=1
       pid=$(bot_pid "$dr")
+      [ -n "$pid" ] || pid=$(pid_by_port "$PROTO_API_PORT")
       if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         st="${G}运行中${O}"
         up=$(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ')
@@ -2889,6 +3069,8 @@ do_status(){
         port=$(bot_ports "$dr")
         [ -n "$port" ] || port="-"
         [ -n "$up" ] || up="-"
+      elif port_open "$PROTO_API_PORT"; then
+        st="${G}运行中${O}"; pid="端口"; port="$PROTO_API_PORT"; up="-"; rss="-"
       else
         st="${D}已停止${O}"; pid="-"; up="-"; port="-"; rss="-"
       fi
@@ -3066,36 +3248,72 @@ case "${1:-}" in
       "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
       "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
     )
-    okflag=0
-    for url in "${SELF_URLS[@]}"; do
-      printf '尝试：%s\n' "${url%%\?*}"
-      if curl -fsSL --connect-timeout 8 --max-time 40 -o "$BASE/installer.new" "$url" 2>/dev/null \
-         && [ -s "$BASE/installer.new" ] && bash -n "$BASE/installer.new" 2>/dev/null; then
-        NEWV=$(grep -m1 '^VERSION=' "$BASE/installer.new" | cut -d'"' -f2)
-        mkdir -p "$(dirname "$SELFCOPY")"
-        cp -f "$BASE/installer.new" "$SELFCOPY" && chmod +x "$SELFCOPY"
-        # 脚本本体也一起更新（用文件方式运行时才有意义）
-        if [ -f "$SELF" ] && [ "$SELF" != "$SELFCOPY" ] && [ "$PERSIST_SKIP" = 0 ]; then
-          cp -f "$BASE/installer.new" "$SELF" 2>/dev/null && chmod +x "$SELF" 2>/dev/null
-        fi
-        rm -f "$BASE/installer.new"
-        printf '已更新：%s → %s（%s）\n' "$VERSION" "${NEWV:-未知版本}" "$SELFCOPY"
-        okflag=1
-        break
+    VER_URLS=(
+      "https://raw.githubusercontent.com/huazhao698/bot-installer/main/version?t=$TS"
+      "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/version"
+      "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/version"
+      "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/version"
+    )
+    # 版本文件是唯一真源：name / version / md5。拿不到就退回"语法能过就装"
+    WANT_MD5=""; WANT_VER=""
+    for url in "${VER_URLS[@]}"; do
+      if curl -fsSL --connect-timeout 6 --max-time 20 -o "$BASE/ver.new" "$url" 2>/dev/null; then
+        WANT_MD5=$(sed -n 's/^md5=//p' "$BASE/ver.new" 2>/dev/null | head -n1 | tr -d ' \r')
+        WANT_VER=$(sed -n 's/^version=//p' "$BASE/ver.new" 2>/dev/null | head -n1 | tr -d ' \r')
+        [ -n "$WANT_MD5" ] && break
       fi
     done
-    [ "$okflag" = 1 ] || printf '拉取失败或校验不通过，保持当前版本（%s）\n' "$VERSION"
+    rm -f "$BASE/ver.new"
+    if [ -n "$WANT_VER" ]; then
+      printf '远端版本：%s（本地 %s）\n' "$WANT_VER" "$VERSION"
+      if [ "$WANT_VER" = "$VERSION" ] && [ "$WANT_MD5" = "$(md5of "$SELFCOPY" 2>/dev/null)" ]; then
+        printf '已经是最新，无需更新。\n'; exit 0
+      fi
+    fi
+    okflag=0; tried=0
+    for url in "${SELF_URLS[@]}"; do
+      tried=$((tried+1))
+      printf '尝试：%s\n' "${url%%\?*}"
+      rm -f "$BASE/installer.new"
+      if ! curl -fsSL --connect-timeout 8 --max-time 60 --retry 1 -o "$BASE/installer.new" "$url" 2>/dev/null; then
+        printf '下载失败，换下一个\n'; continue
+      fi
+      if [ ! -s "$BASE/installer.new" ] || ! bash -n "$BASE/installer.new" 2>/dev/null; then
+        printf '文件不完整或语法不通过（%s 字节），换下一个\n' "$(wc -c <"$BASE/installer.new" 2>/dev/null | tr -d ' ')"; continue
+      fi
+      GOT_MD5=$(md5of "$BASE/installer.new")
+      if [ -n "$WANT_MD5" ] && [ "$GOT_MD5" != "$WANT_MD5" ]; then
+        printf 'md5 校验不符（拿到 %s，应为 %s），换下一个\n' "${GOT_MD5:-空}" "$WANT_MD5"; continue
+      fi
+      NEWV=$(grep -m1 '^VERSION=' "$BASE/installer.new" | cut -d'"' -f2)
+      mkdir -p "$(dirname "$SELFCOPY")"
+      cp -f "$BASE/installer.new" "$SELFCOPY" && chmod +x "$SELFCOPY"
+      # 脚本本体也一起更新（用文件方式运行时才有意义）
+      if [ -f "$SELF" ] && [ "$SELF" != "$SELFCOPY" ] && [ "$PERSIST_SKIP" = 0 ]; then
+        cp -f "$BASE/installer.new" "$SELF" 2>/dev/null && chmod +x "$SELF" 2>/dev/null
+      fi
+      rm -f "$BASE/installer.new"
+      printf '%s已更新：%s → %s（%s）%s\n' "$G" "$VERSION" "${NEWV:-未知版本}" "$SELFCOPY" "$O"
+      [ -n "$WANT_MD5" ] && printf '%s  md5 已校验：%s%s\n' "$D" "$GOT_MD5" "$O"
+      okflag=1
+      break
+    done
+    if [ "$okflag" != 1 ]; then
+      printf '%s拉取失败或校验不通过（试了 %s 个源），保持当前版本 %s%s\n' "$Y" "$tried" "$VERSION" "$O"
+      printf '多半是网络问题，稍后重试，或换一条入口命令再跑 --self-update\n'
+    fi
     exit 0 ;;
   --update|-u) load_manifest; printf '清单已更新：%s（%s 项）\n' "$MANIFEST_SRC" "${#BOTS[@]}"; exit 0 ;;
   --install|-i)
     # 一条命令直接装：--install <编号|名称> [--qq 机器人QQ] [--password 密码]
     shift
-    sel=""; qqarg=""; passarg=""
+    sel=""; qqarg=""; passarg=""; startafter=0
     while [ $# -gt 0 ]; do
       case "$1" in
         --qq)       qqarg="${2:-}";   shift 2 2>/dev/null || shift ;;
         --password) passarg="${2:-}"; shift 2 2>/dev/null || shift ;;
         --fresh)    export BOTM_FRESH=1; shift ;;
+        --start)    startafter=1; shift ;;
         -*)         shift ;;
         *)          sel="$1"; shift ;;
       esac
@@ -3117,7 +3335,12 @@ case "${1:-}" in
       printf '清单里没有 "%s"，用 --list 看编号\n' "$sel"; exit 2
     fi
     do_install "$hit"
-    printf '\n完成。之后敲 hzab 进菜单管理、启动、看教程（botm 等价）。\n'
+    if [ "$startafter" = 1 ]; then
+      printf '\n%s  --start：装完直接后台起%s\n' "$D" "$O"
+      svc_start "$(f "$hit" 4)" || printf '%s  启动没成功，用 %s log %s 看输出%s\n' "$Y" "$CMDNAME" "$(f "$hit" 4)" "$O"
+    fi
+    printf '\n完成。之后：%s start %s 启动 / %s status 看状态 / %s 进菜单\n' \
+      "$CMDNAME" "$(f "$hit" 1)" "$CMDNAME" "$CMDNAME"
     exit 0 ;;
   --uninstall|--remove)
     shift
@@ -3154,9 +3377,42 @@ case "${1:-}" in
     printf '  bash %s --install 1 --fresh     忽略续装状态，从头重装\n' "$(basename "$0")"
     printf '  bash %s --verify                检查清单地址是否可用\n' "$(basename "$0")"
     printf '  bash %s --update                刷新清单\n' "$(basename "$0")"
-    printf '  bash %s --self-update           更新脚本自身\n' "$(basename "$0")"
+    printf '  bash %s --self-update           更新脚本自身（比对 version 的 md5）\n' "$(basename "$0")"
+    printf '  bash %s start 1                 直接后台启动某个 Bot\n' "$(basename "$0")"
+    printf '  bash %s stop|restart|log|health <编号|名称>\n' "$(basename "$0")"
+    printf '  bash %s health 1                健康检查：端口 + /status 接口\n' "$(basename "$0")"
+    printf '  bash %s --install 1 --start     装完直接起（全自动一步到位）\n' "$(basename "$0")"
     printf '  bash %s --uninstall 8           删除指定 Bot（含目录）\n' "$(basename "$0")"
     printf '  DRYRUN=1 bash %s                只打印命令，不真的执行\n\n' "$(basename "$0")"
+    exit 0 ;;
+  # 子命令直通（和 TRSS 的 tsab/tsyz 一样：无参进界面，带参直接干这件事）
+  start|stop|restart|log|health|status|ps)
+    _cmd="$1"; shift 2>/dev/null || true
+    load_manifest
+    _sel="${1:-}"
+    if [ -z "$_sel" ]; then
+      case "$_cmd" in
+        status|ps) do_status ;;                 # 不带名字就看全部
+        *) printf '用法：%s %s <编号|名称>\n' "$CMDNAME" "$_cmd"
+           printf '  例：%s start 1 / %s log 8 / %s health 1\n' "$CMDNAME" "$CMDNAME" "$CMDNAME"
+           printf '  不带参数直接敲 %s 是进菜单\n' "$CMDNAME"
+           exit 2 ;;
+      esac
+      exit 0
+    fi
+    _line=$(resolve_bot "$_sel") || { printf '清单里没有 "%s"，用 --list 看编号\n' "$_sel"; exit 2; }
+    _dr=$(f "$_line" 4); _nm=$(f "$_line" 2)
+    case "$_cmd" in
+      start)   svc_start "$_dr" && printf '%s  ✔ %s 已启动%s\n' "$G" "$_nm" "$O" ;;
+      stop)    svc_stop "$_dr" ;;
+      restart) svc_stop "$_dr" >/dev/null 2>&1 || true
+               svc_start "$_dr" && printf '%s  ✔ %s 已重启%s\n' "$G" "$_nm" "$O" ;;
+      log)     do_logs "$_dr" ;;
+      health)  _h=$(bot_health "$_dr"); _rc=$?
+               printf '%s：%s\n' "$_nm" "$_h"
+               exit "$_rc" ;;
+      status|ps) do_status "" "$_dr" ;;
+    esac
     exit 0 ;;
   -*)
     printf '%s  未知参数：%s%s\n' "$R" "$1" "$O" >&2

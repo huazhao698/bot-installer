@@ -9,26 +9,40 @@
 #============================================
 BASE_URL="https://raw.githubusercontent.com/huazhao698/bot-installer/main"
 TS=$(date +%s)
-# raw.githubusercontent 在部分国内线路会被 RST（curl: (35) Connection reset），
-# 所以入口一律多源轮询：raw → gh-proxy → jsDelivr(cdn/gcore)。顺序按实测可用性排。
-URLS=(
-  "$BASE_URL/bot-install.sh?t=$TS"
-  "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
-  "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
-  "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
-)
 DEST_DIR="$HOME/.bots"
 TMP="$DEST_DIR/installer.sh"
+VER="$DEST_DIR/version.remote"
 mkdir -p "$DEST_DIR" 2>/dev/null || { echo "无法创建 $DEST_DIR"; exit 1; }
+
+# raw.githubusercontent 在部分国内线路会被 RST（curl: (35) Connection reset），
+# 所以入口一律多源轮询：raw → gh-proxy → jsDelivr(cdn/gcore)。顺序按实测可用性排。
+src_urls(){   # src_urls <仓库内相对路径>
+  local p="$1"
+  printf '%s\n' \
+    "$BASE_URL/$p?t=$TS" \
+    "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/$p" \
+    "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/$p" \
+    "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/$p"
+}
 
 fetch(){   # fetch <url> <out>
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 6 --max-time 90 --retry 1 \
+    curl -fsSL --connect-timeout 6 --max-time 90 --retry 2 --retry-delay 2 \
          --speed-limit 2048 --speed-time 10 -o "$2" "$1" 2>/dev/null
   elif command -v wget >/dev/null 2>&1; then
     wget -q -T 60 -O "$2" "$1" 2>/dev/null
   else
     return 127
+  fi
+}
+
+md5of(){   # md5of <文件> → 32 位小写 md5
+  if command -v md5sum >/dev/null 2>&1; then
+    md5sum "$1" 2>/dev/null | cut -d' ' -f1
+  elif command -v md5 >/dev/null 2>&1; then
+    md5 -q "$1" 2>/dev/null
+  else
+    printf ''
   fi
 }
 
@@ -43,11 +57,35 @@ if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   exit 1
 fi
 
-for u in "${URLS[@]}"; do
+# —— 先取 version（name / version / md5），拿不到就退回"体积+语法"校验 ——
+WANT_VER=""; WANT_MD5=""
+while IFS= read -r vu; do
+  fetch "$vu" "$VER" || continue
+  WANT_VER=$(sed -n 's/^version=//p' "$VER" 2>/dev/null | head -n1 | tr -d ' \r')
+  WANT_MD5=$(sed -n 's/^md5=//p' "$VER" 2>/dev/null | head -n1 | tr -d ' \r')
+  [ -n "$WANT_MD5" ] && break
+done <<EOF
+$(src_urls version)
+EOF
+if [ -n "$WANT_VER" ]; then
+  echo "目标版本：v$WANT_VER（md5 ${WANT_MD5:-未提供}）"
+else
+  echo "没取到 version 清单，退回基础校验"
+fi
+
+while IFS= read -r u; do
   echo "尝试：${u%%\?*}"
   if fetch "$u" "$TMP"; then
     SIZE=$(wc -c < "$TMP" 2>/dev/null | tr -d ' ')
-    if [ "${SIZE:-0}" -gt 10000 ] \
+    GOT_MD5=$(md5of "$TMP")
+    if [ -n "$WANT_MD5" ] && [ "$GOT_MD5" = "$WANT_MD5" ] \
+       && bash -n "$TMP" 2>/dev/null; then
+      chmod +x "$TMP" 2>/dev/null
+      echo "已获取主脚本 v$WANT_VER（$SIZE 字节，md5 校验通过），启动…"
+      echo
+      exec bash "$TMP" "$@"
+    fi
+    if [ -z "$WANT_MD5" ] && [ "${SIZE:-0}" -gt 10000 ] \
        && grep -q '^VERSION=' "$TMP" 2>/dev/null \
        && bash -n "$TMP" 2>/dev/null; then
       chmod +x "$TMP" 2>/dev/null
@@ -55,11 +93,17 @@ for u in "${URLS[@]}"; do
       echo
       exec bash "$TMP" "$@"
     fi
-    echo "文件校验不通过（$SIZE 字节），换下一个"
+    if [ -n "$WANT_MD5" ] && [ "$GOT_MD5" != "$WANT_MD5" ]; then
+      echo "md5 不符（拿到 ${GOT_MD5:-空}，应为 $WANT_MD5），换下一个源"
+    else
+      echo "文件校验不通过（$SIZE 字节），换下一个"
+    fi
   else
     echo "下载失败，换下一个"
   fi
-done
+done <<EOF
+$(src_urls bot-install.sh)
+EOF
 
 echo
 echo "全部地址均不可用：检查网络 / 代理后重试。"

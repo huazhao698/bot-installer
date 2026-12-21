@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.0.0**（BUILD 20261221a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.1.0**（BUILD 20261222b）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -258,6 +258,16 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.1.0** 照着 TRSS 的脚本取长补短，把「装完之后管得住」补齐：
+  - **借鉴 TRSS 的四件事**：单一真源（`version` 里的版本号 + md5）、多源轮换（一个地址失败立刻换下一个）、启动前自愈（缺代码自动 clone、缺依赖自动装）、命令直通（`hzab start/stop/...` 一句话干完，不必进菜单）。同时没照搬它的毛病——出错不 `exit 1` 甩手、不串行 `sleep 5` 等换源、不强改系统 locale、核心逻辑不编译成黑盒。
+  - **子命令直通**：`hzab start 1`、`hzab stop 1`、`hzab restart 1`、`hzab log 1`、`hzab health 1`、`hzab status`、`hzab ps`；不带参数照样进菜单。`hzab --install 1 --start` 装完直接后台起，一步到位。
+  - **健康检查不再只看端口**：`hzab health 1` 会请求 OneBot 的 `/status`，分三种结论——端口没听 / 端口在听但接口没响应 / 接口正常（HTTP 200），退出码 0/1/2/3 可被脚本判断。
+  - **启动一定认得出进程**：`run.sh` 启动时写 `.run.pid`，`status` / `stop` 依次用「pid 文件 → 命令行匹配 → 端口反查 PID」三层兜底，`exec` 换掉进程名也能精确找到、干净停掉。
+  - **日志轮转**：每次启动把上一轮 `.out` 存成 `.out.1`，状态页 LAST LINE 不会再显示上一次的旧报错。
+  - **clone 更抗抖**：每个代码源自动重试 2 次（`BOTM_CLONE_TRIES`），全部直连失败后把 GitHub 地址套上加速前缀（gh-proxy）再拉一轮，手机端「拉一半断掉」的概率明显下降。
+  - **`--self-update` 真校验**：先取 `version` 里的版本号与 md5，版本和 md5 都一样直接说「已是最新」；下载后比对 md5、过一遍 `bash -n`，不符自动换下一个源。
+  - **入口脚本同步升级**：`install.sh` 先读 `version` 再比对 md5，不符就换源重下；取不到 `version` 时退回「体积 + 语法」基础校验，老线路也不至于卡死。
 
 - **v8.0.0** 重点解决「装的时候看不见、断了得重来」——全程能看到实时状态：
   - **不再黑屏像卡死**：每一步改成心跳式，有输出立刻透传；超过 8 秒没新输出就报 `… 已用 12s`，45 秒还静默会标黄提示「已等 Ns 无新输出（Ctrl+C 可中止）」，结束打 `✔ 23s` 或 `✘ 41s（退出码 1）`。
