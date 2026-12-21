@@ -1,0 +1,41 @@
+name: rel13
+on:
+  push:
+    paths:
+      - '.github/workflows/rel13.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: assemble
+        run: |
+          set -e
+          cat _rel2/p*.b64 > /tmp/p.b64
+          base64 -d /tmp/p.b64 | gzip -d > /tmp/patch.diff
+          git apply --index --whitespace=nowarn /tmp/patch.diff
+          git status --short | head -20
+      - name: verify
+        run: |
+          set -e
+          bash -n bot-install.sh
+          bash -n install.sh
+          grep -m1 '^VERSION=' bot-install.sh
+          test "$(md5sum bot-install.sh | cut -d' ' -f1)" = "$(sed -n 's/^md5=//p' version)"
+          echo md5-match
+      - name: commit
+        run: |
+          set -e
+          git config user.name hzab-ci
+          git config user.email ci@local
+          git rm -r --cached _rel2 >/dev/null
+          rm -rf _rel2
+          git rm --cached .github/workflows/rel13.yml >/dev/null
+          rm -f .github/workflows/rel13.yml
+          git add -A
+          git commit -m "release: v8.1.0 子命令直通/健康检查/自愈启动/md5自更新"
+          git push
