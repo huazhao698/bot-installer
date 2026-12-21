@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.1.3"
-BUILD="20261222e"
+VERSION="8.1.4"
+BUILD="20261222f"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 BASE="$HOME/.bots"
@@ -1670,16 +1670,21 @@ clone_repo(){
       [ -e "$dest/$k" ] && cp -R "$dest/$k" "$keep/$k" 2>/dev/null
     done
   fi
-  local IFS=';' tries="${BOTM_CLONE_TRIES:-2}" mir="" try
+  local IFS=';' tries="${BOTM_CLONE_TRIES:-2}" mir="" t
+  # IFS 在此处为 ';'，$(seq 1 N) 的换行不会切分（会拼成 "1<换行>2"），所以重试必须用算术循环
+  case "$tries" in ''|*[!0-9]*) tries=2 ;; esac
+  [ "$tries" -ge 1 ] 2>/dev/null || tries=2
   for u in $repos; do
     [ -n "$u" ] || continue
     [ -n "$mir" ] || mir=$(mirror_clone_url "$u")
     tmp="$BASE/.clone.$$"
     rm -rf "$tmp"
-    for try in $(seq 1 "$tries"); do
-      [ "$try" -gt 1 ] && { warn "同一源第 $try 次重试（网络抖动很常见）"; sleep 2; rm -rf "$tmp"; }
+    t=1
+    while [ "$t" -le "$tries" ]; do
+      [ "$t" -gt 1 ] && { warn "同一源第 $t 次重试（网络抖动很常见）"; sleep 2; rm -rf "$tmp"; }
       step_net "拉取代码：$u" git_clone "$u" "$tmp"
       [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ] && break
+      t=$((t+1))
     done
     if [ -d "$tmp" ] && [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
       rm -rf "$dest.old.$$"
