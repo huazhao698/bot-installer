@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.3.2"
-BUILD="20261225d"
+VERSION="8.4.0"
+BUILD="20261226a"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 # 安装目录 / 命令名 / 命令目录均可环境变量覆盖，多开并存时互不冲突：
@@ -228,6 +228,23 @@ port_open(){
   return 1
 }
 
+# Termux 基础包没有 ss（iproute2）也没有 lsof：直接读 /proc/net/tcp(.6) 找监听套接字的 inode，
+# 再到 /proc/<pid>/fd 里按 socket:[inode] 反查是哪个进程在听（Android 上 /proc 可读，实测可用）
+pid_by_port_proc(){
+  local port="$1" hex ino pid
+  [ -r /proc/net/tcp ] || return 1
+  hex=$(printf '%04X' "$port")
+  # state 0A = LISTEN；local_address 形如 0100007F:09E8，末 4 位是端口
+  for ino in $(awk -v h=":$hex" 'NR>1 && $4=="0A" && toupper(substr($2,length($2)-4))==h {print $10}' \
+                 /proc/net/tcp /proc/net/tcp6 2>/dev/null); do
+    [ -n "$ino" ] || continue
+    pid=$(ls -l /proc/[0-9]*/fd/* 2>/dev/null | awk -v s="socket:[$ino]" '$NF==s {print $9; exit}' \
+            | sed -n 's|^/proc/\([0-9][0-9]*\)/fd/.*|\1|p')
+    [ -n "$pid" ] && { printf '%s' "$pid"; return 0; }
+  done
+  return 1
+}
+
 # 某个 Bot 目录的进程号（run.sh 包装脚本会一直在，node 换了也能找到）
 # 从"谁在监听这个端口"反查 PID：run.sh 里 exec 换掉进程名、又没有 pid 文件时的兜底
 pid_by_port(){
@@ -237,6 +254,10 @@ pid_by_port(){
   fi
   if [ -z "$p" ] && command -v lsof >/dev/null 2>&1; then
     p=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -n1)
+  fi
+  # 两者都没有（Termux 默认就是这种）：退回 /proc 反查
+  if [ -z "$p" ]; then
+    p=$(pid_by_port_proc "$port" 2>/dev/null) || p=""
   fi
   printf '%s' "$p"
 }
@@ -451,12 +472,25 @@ svc_start(){
   mkdir -p "$BASE"
   # 上一轮日志留一份 .out.1，本次干净开写，状态页 LAST LINE 不会读到旧错误
   [ -s "$BASE/$dr.out" ] && mv -f "$BASE/$dr.out" "$BASE/$dr.out.1" 2>/dev/null
-  # 整段整体后台化：父 shell 立刻返回，子进程换新会话继续跑，关终端也不受影响
-  ( cd "$HOME/$dr" && exec setsid bash "$HOME/$dr/run.sh" \
-      >>"$BASE/$dr.out" 2>&1 < /dev/null ) >/dev/null 2>&1 &
+  svc_launch "$dr"
   SVC_NEW=1
   sleep 1
   await_up "$dr" 20 2536
+}
+
+# 后台脱离终端启动一个 Bot：优先 setsid（新会话，关终端/挂断都不断）；
+# Termux 精简系统或没装 util-linux 时没有 setsid，退回 nohup + &，同样不受 SIGHUP 影响
+svc_launch(){
+  local dr="$1"
+  if command -v setsid >/dev/null 2>&1; then
+    # 整段整体后台化：父 shell 立刻返回，子进程换新会话继续跑，关终端也不受影响
+    ( cd "$HOME/$dr" && exec setsid bash "$HOME/$dr/run.sh" \
+        >>"$BASE/$dr.out" 2>&1 < /dev/null ) >/dev/null 2>&1 &
+  else
+    ( cd "$HOME/$dr" || exit 1
+      nohup bash "$HOME/$dr/run.sh" >>"$BASE/$dr.out" 2>&1 < /dev/null &
+    ) >/dev/null 2>&1 &
+  fi
 }
 
 # 后台起来之后盯一会儿：进程在不在、端口通不通，实时报秒数
@@ -828,7 +862,7 @@ termux_repo_fast(){
   warn "当前源只有 $((sp / 1024)) KB/s，${best#https://} 有 $((best_sp / 1024)) KB/s，自动换源"
   cp -f "$PREFIX/etc/apt/sources.list" "$PREFIX/etc/apt/sources.list.bak.hzab" 2>/dev/null || true
   termux_repo_apply "$best" || return 0
-  if pkg update -y >>"$LOG" 2>&1; then
+  if DEBIAN_FRONTEND=noninteractive pkg update -y -o Dpkg::Options::="--force-confold" >>"$LOG" 2>&1; then
     ok "已切到 ${best#https://}（原文件备份到 sources.list.bak.hzab）"
   else
     [ -f "$PREFIX/etc/apt/sources.list.bak.hzab" ] && cp -f "$PREFIX/etc/apt/sources.list.bak.hzab" "$PREFIX/etc/apt/sources.list"
@@ -846,7 +880,7 @@ termux_repo_fix(){
   local m
   for m in $TERMUX_MIRRORS; do
     termux_repo_apply "$m" || return 1
-    if pkg update -y >>"$LOG" 2>&1; then
+    if DEBIAN_FRONTEND=noninteractive pkg update -y -o Dpkg::Options::="--force-confold" >>"$LOG" 2>&1; then
       ok "已切到 ${m#https://}"
       return 0
     fi
@@ -858,7 +892,9 @@ termux_repo_fix(){
 
 pkg_update(){
   case "$PKG" in
-    pkg)         pkg update -y ;;
+    # Termux 的 pkg 底层是 apt：升级 bash / profile 这类包时会弹 conffile 交互框（Y/I/N/O/D/Z），
+    # 手机键盘下很容易按错把安装打断，统一非交互 + 保留旧配置
+    pkg)         DEBIAN_FRONTEND=noninteractive pkg update -y -o Dpkg::Options::="--force-confold" ;;
     # 加超时：网络/镜像不通时 apt 会卡很久，强制 IPv4 也能躲开典型的 IPv6 挂起
     apt|apt-get) $SUDO apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=20 \
                    -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update -y ;;
@@ -918,8 +954,12 @@ preflight(){
   # 国内网络下 Termux 官方源常见"能连、几 KB/s"，先把源换快，后面每一步都不再干等
   termux_repo_fast
   # Termux 切后台/锁屏会掐掉下载，申请唤醒锁就不打断了
-  if [ "$OS" = termux ] && command -v termux-wake-lock >/dev/null 2>&1; then
-    termux-wake-lock 2>/dev/null && ok "已拿唤醒锁（切后台也不会断下载）"
+  if [ "$OS" = termux ]; then
+    if command -v termux-wake-lock >/dev/null 2>&1; then
+      termux-wake-lock 2>/dev/null && ok "已拿唤醒锁（切后台 / 锁屏也不会断下载）"
+    else
+      warn "没找到 termux-wake-lock（pkg install -y termux-tools），切后台可能被系统掐断下载"
+    fi
   fi
   for t in curl git; do
     command -v "$t" >/dev/null 2>&1 || miss+=("$t")
@@ -2785,6 +2825,13 @@ EOF
                -e "s#{PREFIX}#$HOME#g" \
                -e "s#{PGDATA}#$HOME/pgdata#g" "$f" 2>/dev/null
 
+  local _svcline="${SERVICE:-本机没有 systemd，可用 tmux / nohup 常驻}" _mobile=""
+  if [ "$OS" = termux ]; then
+    _svcline="Android 无 systemd：用菜单 2 后台启动；开机自启用菜单 8（Termux:Boot）"
+    _mobile="
+ 手机保活  ：1) 通知栏点 Acquire wakelock 2) 电池优化里把 Termux 设为「不受限制」
+             3) 从最近任务里划掉 Termux 会杀进程，别划 4) Android 12+ 开发者选项关掉「子进程限制」"
+  fi
   cat >> "$f" <<EOF
 
 ----------------------------------------
@@ -2795,9 +2842,9 @@ EOF
  包管理器  ：${pkgcmd#\# }
  Bot 目录  ：$dir
  启动命令  ：cd $dir && bash start.sh
- 服务化    ：${SERVICE:-本机没有 systemd，可用 tmux / nohup 常驻}
+ 服务化    ：$_svcline
  安装器    ：~/.bots/installer.sh（命令 hzab，等价 botm）
- 安装日志  ：$LOG
+ 安装日志  ：$LOG$_mobile
 EOF
   ok "使用教程：~/$1/使用教程.txt"
 }
@@ -2861,10 +2908,40 @@ write_launcher(){
 
 
 #------------------------------------------------------------
+#  Termux / ZeroTermux：没有 systemd，开机自启用 Termux:Boot 插件做
+#    原理：装了 Termux:Boot 并打开一次后，系统开机/重启后会执行 ~/.termux/boot/*.sh
+#------------------------------------------------------------
+termux_boot_service(){
+  local name="$1" dir="$2" dr f
+  [ -f "$dir/run.sh" ] || { warn "没有 run.sh，先重新安装这个 Bot"; return 1; }
+  dr="${dir##*/}"
+  f="$HOME/.termux/boot/bot-$(printf '%s' "$dr" | tr '[:upper:]' '[:lower:]').sh"
+  confirm "Termux 开机自启" "写入 $f\n开机后自动：申请唤醒锁 → 启动 $name\n\n前置：安装 Termux:Boot（F-Droid 免费）并打开一次\n继续？" || return 0
+  if [ "$DRYRUN" = 1 ]; then
+    printf '%s   [模拟] 写 %s%s\n' "$D" "$f" "$O" >&2; return 0
+  fi
+  mkdir -p "$HOME/.termux/boot" || { warn "建不了 ~/.termux/boot"; return 1; }
+  {
+    bash_shebang
+    printf '# %s 开机自启（bot-install.sh 生成，删掉本文件即取消）\n' "$name"
+    printf 'termux-wake-lock 2>/dev/null\n'
+    printf 'sleep 8\n'
+    printf 'mkdir -p "%s"\n' "$BASE"
+    printf 'cd "%s" && nohup bash "%s/run.sh" >> "%s/%s.out" 2>&1 < /dev/null &\n' "$dir" "$dir" "$BASE" "$dr"
+  } > "$f"
+  chmod +x "$f" 2>/dev/null
+  ok "已写入 $f"
+  msg "Termux 开机自启" "1) 装 Termux:Boot（F-Droid 可下）并打开一次\n   打开只是让它拿到自启权限，没有界面\n2) 之后重启手机，会自动拉起 $name（日志：~/.bots/$dr.out）\n3) 部分国产系统还要在「设置 → 应用 → 自启动 / 电池」里放行 Termux\n\n取消自启：删掉 $f 即可\n注意：Android 12+ 若出现后台被系统杀，去开发者选项关掉「子进程限制」"
+}
+
+#------------------------------------------------------------
 #  Linux 服务器：装成 systemd 服务（开机自启、崩溃自动拉起）
 #------------------------------------------------------------
 install_service(){
   local name="$1" dir="$2" slug unit
+  if [ "$OS" = termux ]; then
+    termux_boot_service "$name" "$dir"; return
+  fi
   if [ "$SERVICE" != systemd ]; then
     msg "当前环境不支持" "没有检测到 systemd（$OSNAME）。\n服务器上临时跑用菜单 2 后台启动；长期跑建议用 tmux。"
     return
@@ -2907,12 +2984,35 @@ EOF
   msg "系统服务" "服务名：bot-$slug\n状态：systemctl status bot-$slug\n日志：journalctl -u bot-$slug -f\n停止：systemctl stop bot-$slug\n卸载：systemctl disable --now bot-$slug && rm $unit"
 }
 
+# 菜单里的"后台启动"（非 msys、没有 tmux 或 tmux 没起来时走这里）：
+# 与 svc_start 同一套脱手方式（setsid 优先，缺 setsid 用 nohup），关终端/切后台不会断；
+# Termux 上给出手机端保活提示
+menu_bg_start(){
+  local dir="$1" dr="$2" pid
+  mkdir -p "$BASE"
+  [ -s "$BASE/$dr.out" ] && mv -f "$BASE/$dr.out" "$BASE/$dr.out.1" 2>/dev/null
+  svc_launch "$dr"
+  await_up "$dr" 12 >&2 || true
+  pid=$(bot_pid "$dr")
+  # run.sh 里 exec 换掉了进程名又没写 .run.pid 时（Termux 上常见），按 2536 端口反查兜底
+  if [ -z "$pid" ]; then
+    local _p=""; _p=$(pid_by_port "$PROTO_API_PORT" 2>/dev/null)
+    pid_owned_by "$_p" "$dr" && pid="$_p"
+  fi
+  if [ "$OS" = termux ]; then
+    msg "后台启动" "已后台运行（PID ${pid:-?}）\n输出：$BASE/$dr.out\n停止：$CMDNAME stop $dr\n\n手机保活：\n 1) 下拉通知栏点 Termux 的 Acquire wakelock\n 2) 系统设置 → 应用 → Termux → 电池 → 选「不受限制」\n 3) 从最近任务里划掉 Termux 会杀掉进程，退出请用返回键\n 4) 想开机自启：装 Termux:Boot 后回菜单选 8"
+  else
+    msg "后台启动" "已后台运行（PID ${pid:-?}）\n输出：$BASE/$dr.out\n停止：$CMDNAME stop $dr"
+  fi
+}
+
 #------------------------------------------------------------
 #  已装 Bot 的操作菜单
 #------------------------------------------------------------
 bot_menu(){
   local name="$1" dir="$HOME/$2" kind="$3"
-  local act
+  local act svc_item="装成系统服务（Linux 服务器）"
+  [ "$OS" = termux ] && svc_item="开机自启（Termux:Boot / 手机后台）"
   while true; do
     act=$(menu "$name" "目录：$dir" \
       1 "前台启动（Ctrl+C 退出）" \
@@ -2922,7 +3022,7 @@ bot_menu(){
       5 "协议端管理（接 QQ / 多平台）" \
       6 "查看启动脚本" \
       7 "查看使用教程" \
-      8 "装成系统服务（Linux 服务器）" \
+      8 "$svc_item" \
       s "实时状态（进程 / 端口 / 内存 / 最后输出）" \
       9 "重新安装（拉最新代码、重装依赖）" \
       d "删除这个 Bot" \
@@ -2946,15 +3046,11 @@ bot_menu(){
              if tmux new -d -s bot "bash '$dir/run.sh'" 2>/dev/null && tmux has-session -t bot 2>/dev/null; then
                msg "后台启动" "已在 tmux 会话 bot 运行\n查看：tmux attach -t bot\n停止：tmux kill-session -t bot"
              else
-               warn "tmux 会话没起来，改用 nohup 常驻"
-               nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 &
-               await_up "$2" 12 >&2 || true
-               msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"
+               warn "tmux 会话没起来，改用后台常驻"
+               menu_bg_start "$dir" "$2"
              fi
            else
-             nohup bash "$dir/run.sh" > "$BASE/$2.out" 2>&1 &
-             await_up "$2" 12 >&2 || true
-             msg "后台启动" "已后台运行（PID $!）\n输出：$BASE/$2.out\n停止：pkill -f '$dir/run.sh'"
+             menu_bg_start "$dir" "$2"
            fi
          else warn "没有 start.sh"; fi ;;
       3) if do_update "$2"; then
@@ -3428,6 +3524,13 @@ do_doctor(){
     "$D" "$(uname -r 2>/dev/null | cut -c1-20)" "$O" "$D" "${ARCH:-?}" "$O" >&2
   # 体检结果常被整段贴到群里或 issue 里：只报"有没有"，不打印本机路径
   printf '  %-6s PREFIX=%s HOME=%s\n' "" "${PREFIX:+有}${PREFIX:-无}" "~" >&2
+  if [ "$OS" = termux ]; then
+    printf '  %-6s Android %s · 唤醒锁 %s · 存储 %s · ss %s\n' "Termux" \
+      "$( [ -x /system/bin/getprop ] && getprop ro.build.version.release 2>/dev/null || echo '?' )" \
+      "$(command -v termux-wake-lock >/dev/null 2>&1 && echo 可用 || echo 缺)" \
+      "$([ -d "$HOME/storage" ] && echo 已授权 || echo 未授权)" \
+      "$(command -v ss >/dev/null 2>&1 && echo 有 || echo 无)" >&2
+  fi
 
   # 资源：内存 / 磁盘
   mem_tot=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
@@ -3738,7 +3841,21 @@ do_check(){
     printf '  Node 判定：%s未安装（装 Bot 时自动装）%s\n' "$Y" "$O"
   fi
   case "$OS" in
-    termux) printf '  提示     ：ZeroTermux 建议先给存储权限，否则部分 Bot 读不到文件\n' ;;
+    termux)
+      # Termux / ZeroTermux 专项：手机上真正会卡住的点都在这里一次看全
+      local _wl _st _ss _and _pw
+      command -v termux-wake-lock >/dev/null 2>&1 && _wl="可用" || _wl="缺（pkg install -y termux-tools）"
+      [ -d "$HOME/storage" ] && _st="已授权" || _st="未授权（termux-setup-storage）"
+      command -v ss >/dev/null 2>&1 && _ss="ss" || _ss="无 ss（pkg install -y iproute2；不装也能用 /proc 反查）"
+      _and=""; [ -x /system/bin/getprop ] && _and=$(getprop ro.build.version.release 2>/dev/null)
+      [ -w "$PREFIX" ] && _pw="可写" || _pw="不可写（异常）"
+      printf '  Android  ：%s（%s）\n' "${_and:-未知版本}" "$OSNAME"
+      printf '  Termux   ：PREFIX %s · 唤醒锁 %s · 存储权限 %s\n' "$_pw" "$_wl" "$_st"
+      printf '  端口反查 ：%s\n' "$_ss"
+      printf '  后台常驻 ：菜单 2 后台启动（自带唤醒锁提示）；开机自启：菜单 8 → Termux:Boot 脚本\n'
+      printf '  保活建议 ：1) 通知栏点 Acquire wakelock  2) 系统电池优化里把 Termux 设为「不受限制」\n'
+      printf '             3) 从最近任务里划掉 Termux 会杀进程，别划  4) Android 12+ 开发者选项里关掉「子进程限制」\n'
+      ;;
     msys)   printf '  提示     ：请用 MINGW64 终端运行，不要用 cmd / PowerShell\n' ;;
     macos)  printf '  提示     ：没装 brew 的话先装 Homebrew，否则依赖装不上\n' ;;
     alpine) printf '  提示     ：Alpine 需先 apk add bash，本脚本依赖 bash 特性\n' ;;

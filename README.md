@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.3.2**（BUILD 20261225d）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.4.0**（BUILD 20261226a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -154,6 +154,27 @@ bash bot-install.sh --help
 - **重装保留配置**：替换前自动存下 `config/`、`config.yml`、`appsettings.json`、`.env`，换完再放回去，省得重新配一遍
 - **清单防呆**：清单里目录名带 `/`、`..` 或为空时整条跳过并提示，绝不会让 `rm -rf` 打到 `$HOME`
 - **日志不会无限长**：`install.log` 超过 5000 行自动缩到最近 2000 行
+- **手机专项适配**：Termux / ZeroTermux 的端口反查、后台常驻、非交互装包、开机自启全套走独立分支，详见下节
+
+---
+
+## Termux / ZeroTermux 专项适配
+
+Termux 和 ZeroTermux 是同一套环境（`$PREFIX` 含 `com.termux` 即自动识别为 `Android / Termux`，ZeroTermux 同样命中）。手机上和服务器不一样的坑，脚本单独做了处理：
+
+| 场景 | 手机上的问题 | 脚本的做法 |
+|---|---|---|
+| 端口反查 | Termux 默认不带 `ss`（iproute2）和 `lsof`，端口被谁占着查不到 | 新增 `/proc/net/tcp` / `tcp6` 反查：按 LISTEN 状态的 inode 找 `/proc/*/fd` 对应 PID；装了 `ss` 也照样兼容。`stop`、`status`、健康检查都受益 |
+| 后台启动 | 部分环境没有 `setsid`，后台进程跟着终端一起退 | `svc_launch`：有 `setsid` 用 `setsid`，没有就退回 `nohup … &`，两条路都验证过 |
+| 后台启动提示 | 服务器提示「已后台运行」就完了，手机上不知道还要保活 | 菜单 2 后台启动成功后，额外打印 4 条手机保活：通知栏点 `Acquire wakelock`、电池优化设为「不受限制」、别从最近任务划掉 Termux、要开机自启去菜单 8；PID 取不到时按 2536 端口反查兜底 |
+| 开机自启 | Android 没有 systemd，菜单 8「装成系统服务」形同虚设 | Termux 下菜单 8 自动变为「开机自启（Termux:Boot / 手机后台）」，确认后写入 `~/.termux/boot/bot-<目录名小写>.sh`（申请唤醒锁 → 等 8 秒 → 后台拉起 Bot，日志仍进 `~/.bots/<目录>.out`），并提示装 Termux:Boot、国产系统自启动放行、Android 12+ 关掉「子进程限制」 |
+| 装包交互弹窗 | `pkg update` 遇到 conffile 冲突会弹 Y/I/N/O/D/Z 交互框，在手机小键盘上直接卡死 | 所有 `pkg update` 改用 `DEBIAN_FRONTEND=noninteractive pkg update -y -o Dpkg::Options::="--force-confold"` |
+| 切后台断下载 | 装依赖/拉代码时锁屏或切应用，系统掐掉进程 | 前置检查阶段自动执行 `termux-wake-lock` 拿唤醒锁；缺 `termux-tools` 时明确警告并给出 `pkg install -y termux-tools` |
+| 环境自检 `c` / `--check` | 手机上到底缺什么（存储权限、唤醒锁、ss）看不出来 | 新增 Termux 专项段：Android 版本、PREFIX 是否可写、唤醒锁可用性、`~/storage` 是否授权、`ss` 有无、端口反查走的哪条路，外加后台常驻入口与 4 条保活建议 |
+| 体检 `hzab doctor` | 同上 | 多一行 `Termux  Android <版本> · 唤醒锁 可用/缺 · 存储 已授权/未授权 · ss 有/无` |
+| 使用教程 | 教程按服务器写「systemd」，手机照着做不了 | `使用教程.txt` 的「本机信息」里服务化改为「菜单 2 后台启动 + 菜单 8 Termux:Boot」，并附两行手机保活说明 |
+
+> 在 ZeroTermux 里再套 proot 容器（Ubuntu / Arch 等）运行时，容器内按普通 Linux 流程走（apt/pacman、tmux 常驻），不套用 Termux 分支。
 
 ---
 
@@ -168,6 +189,7 @@ bash bot-install.sh --help
 └── 协议端-xxx-教程.txt  各协议端接入说明
 
 $PREFIX/bin/hzab        Termux 下的入口命令
+~/.termux/boot/         Termux:Boot 开机自启脚本（菜单 8 生成）
 ~/.local/bin/hzab       普通用户下的入口命令（自动写 PATH）
 ~/TRSS-Yunzai/ …        各 Bot 目录
 ```
@@ -229,6 +251,9 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 **Q：协议端一直重连？**
 先确认 Bot 已经起来并在监听 2536，再确认协议端配置里是 `ws://127.0.0.1:2536/OneBotv11`，不是 6700。
 
+**Q：手机上切后台 / 锁屏就断，或者退出 Termux 后 Bot 没了？**
+先看菜单 2 后台启动后打印的 4 条保活：通知栏点 `Acquire wakelock`、系统电池优化把 Termux 设为「不受限制」、不要从最近任务里划掉 Termux（退出用返回键）、Android 12+ 在开发者选项里关掉「子进程限制」。想开机自动拉起，装 Termux:Boot 后在 Bot 启停菜单按 `8`。
+
 **Q：Termux 里跑 Lagrange 报 not found？**
 缺 glibc，正常。换 go-cqhttp，或进 proot 容器再跑。
 
@@ -270,6 +295,15 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.4.0** Termux / ZeroTermux 专项适配：
+  - **免 ss / lsof 的端口反查**：读 `/proc/net/tcp`、`/proc/net/tcp6` 找 LISTEN inode，再按 `/proc/*/fd` 反查 PID；`pid_by_port` 在 `ss`、`lsof` 都拿不到结果时自动退回它，Termux 默认没装 iproute2 也能停 Bot、看占用。
+  - **无 setsid 也能后台常驻**：新增 `svc_launch`，有 `setsid` 走新会话，没有就退回 `nohup … &`。
+  - **后台启动加手机保活提示**：新增 `menu_bg_start`，菜单 2 启动成功后打印 4 条保活与开机自启入口；PID 取不到时按 2536 端口反查兜底。
+  - **开机自启（Termux:Boot）**：新增 `termux_boot_service`，Termux 下菜单 8 由「装成 systemd 服务」变为「开机自启（Termux:Boot / 手机后台）」，生成 `~/.termux/boot/bot-<目录>.sh`（唤醒锁 → 等待 → 后台拉起，日志进 `~/.bots/<目录>.out`），附 Termux:Boot、国产系统自启、Android 12+ 子进程限制说明。
+  - **pkg 非交互**：`pkg_update`、`termux_repo_fast`、`termux_repo_fix` 里的更新统一加 `DEBIAN_FRONTEND=noninteractive` 与 `-o Dpkg::Options::="--force-confold"`，不再卡 dpkg 的 conffile 交互框。
+  - **前置检查拿唤醒锁**：`preflight` 在 Termux 下自动 `termux-wake-lock`，缺 `termux-tools` 时给出明确警告。
+  - **自检 / 体检 / 使用教程三处同步**：`--check` 新增 Termux 专项段（Android 版本、PREFIX、唤醒锁、存储权限、ss、保活建议）；`doctor` 多一行 Termux 状态；`使用教程.txt` 服务化改为菜单 2 + 菜单 8 并附保活说明。
 
 - **v8.3.2** Termux 上镜像入口写盘失败的修正：
   - README 的「五镜像入口」原先落盘到 `/tmp/hzab.sh`，而 Termux / ZeroTermux 的根目录没有可写的 `/tmp`，于是每个源都 `curl: (23) Failure writing output to destination`，最后 `bash: /tmp/hzab.sh: No such file or directory`。
