@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.2.0"
-BUILD="20261225a"
+VERSION="8.3.0"
+BUILD="20261225b"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 # 安装目录 / 命令名 / 命令目录均可环境变量覆盖，多开并存时互不冲突：
@@ -140,17 +140,26 @@ ph_clear(){ rm -f "$STATE_DIR/$1.done" "$STATE_DIR/$1.run" 2>/dev/null; }
 # 单实例锁：Termux 里手抖连点两下、或两个窗口同时装，会把同一目录的依赖写坏
 LOCK_HELD=0
 lock_acquire(){
-  local f="$BASE/.lock" old=""
+  local f="$BASE/.lock" old="" oldpid _cmd mine=0
   mkdir -p "$BASE" 2>/dev/null
   if [ -s "$f" ]; then
     old=$(head -n1 "$f" 2>/dev/null)
-    if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
-      printf '%s  ▲ 已经有一个 %s 在跑（PID %s）：可能是另一个窗口，或上一条命令还没退%s\n' "$Y" "$CMDNAME" "$old" "$O" >&2
-      printf '%s    等它跑完再操作；确实卡死了就 kill %s 后重试%s\n' "$D" "$old" "$O" >&2
-      return 1
+    oldpid="${old%%|*}"; oldpid="${oldpid//[!0-9]/}"
+    if [ -n "$oldpid" ] && [ "$oldpid" != "$$" ] && kill -0 "$oldpid" 2>/dev/null; then
+      # PID 可能被系统回收给别的进程：核对命令行确属本脚本，避免把别人的进程误判成占用
+      _cmd=$(ps -o args= -p "$oldpid" 2>/dev/null)
+      if [ -n "$_cmd" ]; then
+        case " $_cmd " in *bot-install*|*installer.sh*|*"$CMDNAME"*|*botm*) mine=1 ;; esac
+      fi
+      if [ -z "$_cmd" ] || [ "$mine" = 1 ]; then
+        printf '%s  ▲ 已经有一个 %s 在跑（PID %s）：可能是另一个窗口，或上一条命令还没退%s\n' "$Y" "$CMDNAME" "$oldpid" "$O" >&2
+        printf '%s    等它跑完再操作；确实卡死了就 kill %s 后重试%s\n' "$D" "$oldpid" "$O" >&2
+        return 1
+      fi
+      lograw "锁 PID $oldpid 命令行非本脚本，按陈旧锁覆盖"
     fi
   fi
-  printf '%s\n' "$$" > "$f" 2>/dev/null
+  printf '%s|%s\n' "$$" "$(date +%s)" > "$f" 2>/dev/null
   LOCK_HELD=1
   return 0
 }
@@ -798,6 +807,20 @@ pkg_install(){
 }
 
 #  环境预检：开机先看基础工具在不在，缺的当场装好，别等选完 Bot 才失败
+# 启动前轻量探一次下载源：全不通就提前把话讲清楚（只提示不阻断，仍可用本地缓存/内置清单）
+preflight_net(){
+  [ "$DRYRUN" = 1 ] && return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  local u code
+  for u in "${MANIFEST_URLS[@]}"; do
+    code=$(curl -sIL -o /dev/null -m 4 --connect-timeout 3 -w '%{http_code}' "$u" 2>/dev/null)
+    case "$code" in 2*|3*) return 0 ;; esac
+  done
+  warn "全部下载源暂时连不上（清单 / 代码 / 依赖都要联网）"
+  warn "先确认网络或代理可用、能否访问 GitHub；手机端可换一条 jsDelivr 入口命令重跑"
+  lograw "preflight_net: all manifest sources unreachable"
+}
+
 preflight(){
   local t still=() miss=()
   [ "$DRYRUN" = 1 ] && return 0
@@ -810,32 +833,35 @@ preflight(){
   for t in curl git; do
     command -v "$t" >/dev/null 2>&1 || miss+=("$t")
   done
-  if [ "${#miss[@]}" -eq 0 ]; then
+  if [ "${#miss[@]}" -ne 0 ]; then
+    printf '%s  环境预检：缺 %s，正在自动安装…%s\n' "$Y" "${miss[*]}" "$O" >&2
+    if [ -z "$PKG" ]; then
+      warn "这台机器没有包管理器，请手动安装：${miss[*]}"
+      return 1
+    fi
+    pkg_install "${miss[@]}" >>"$LOG" 2>&1 || true
+    hash -r
+    for t in "${miss[@]}"; do command -v "$t" >/dev/null 2>&1 || still+=("$t"); done
+    if [ "${#still[@]}" -ne 0 ]; then
+      warn "当前源装不上（${still[*]}），先更新索引再试"
+      if ! pkg_update >>"$LOG" 2>&1; then
+        termux_repo_fix || true
+      fi
+      pkg_install "${still[@]}" >>"$LOG" 2>&1 || true
+      hash -r
+      still=()
+      for t in "${miss[@]}"; do command -v "$t" >/dev/null 2>&1 || still+=("$t"); done
+    fi
+    if [ "${#still[@]}" -ne 0 ]; then
+      warn "仍缺：${still[*]}"
+      [ "$OS" = termux ] && warn "Termux 建议先 termux-change-repo 换国内源，再重跑本脚本"
+      return 1
+    fi
+    ok "已自动补齐：${miss[*]}"
+  else
     ok "环境预检：curl / git 就绪"
-    return 0
   fi
-  printf '%s  环境预检：缺 %s，正在自动安装…%s\n' "$Y" "${miss[*]}" "$O" >&2
-  if [ -z "$PKG" ]; then
-    warn "这台机器没有包管理器，请手动安装：${miss[*]}"
-    return 1
-  fi
-  pkg_install "${miss[@]}" >>"$LOG" 2>&1 || true
-  hash -r
-  for t in "${miss[@]}"; do command -v "$t" >/dev/null 2>&1 || still+=("$t"); done
-  if [ "${#still[@]}" -eq 0 ]; then ok "已自动补齐：${miss[*]}"; return 0; fi
-
-  warn "当前源装不上（${still[*]}），先更新索引再试"
-  if ! pkg_update >>"$LOG" 2>&1; then
-    termux_repo_fix || true
-  fi
-  pkg_install "${still[@]}" >>"$LOG" 2>&1 || true
-  hash -r
-  still=()
-  for t in "${miss[@]}"; do command -v "$t" >/dev/null 2>&1 || still+=("$t"); done
-  if [ "${#still[@]}" -eq 0 ]; then ok "已自动补齐：${miss[*]}"; return 0; fi
-  warn "仍缺：${still[*]}"
-  [ "$OS" = termux ] && warn "Termux 建议先 termux-change-repo 换国内源，再重跑本脚本"
-  return 1
+  preflight_net
 }
 
 # 二进制资产按平台挑选：[linux-arm64]url;[linux-amd64]url;...
@@ -1215,7 +1241,13 @@ step(){
     if [ "$limit" -gt 0 ] 2>/dev/null && [ "$dt" -ge "$limit" ]; then
       printf '%s       ✘ 超过 %ss 没完成，已中止（细节见 %s）%s\n' "$R" "$limit" "$(disp "$LOG")" "$O" >&2
       timedout=1
-      _kill_tree "$pid"; sleep 1; _kill_tree "$pid"
+      _kill_tree "$pid"
+      # TERM 后留 2 秒退出；不退就 KILL 整棵树（含挂起的子进程），避免留下僵尸占着端口/网络
+      for _i in 1 2; do sleep 1; kill -0 "$pid" 2>/dev/null || break; done
+      if kill -0 "$pid" 2>/dev/null; then
+        for _c in $(pgrep -P "$pid" 2>/dev/null); do kill -KILL "$_c" 2>/dev/null; done
+        kill -KILL "$pid" 2>/dev/null || true
+      fi
       break
     fi
   done
@@ -1457,31 +1489,61 @@ git_clone(){
 }
 
 #------------------------------------------------------------
-#  网络下载：直连失败自动走镜像
+#  网络下载：直连失败自动走镜像；产物校验后才落地，拒绝半截/错误页
 #------------------------------------------------------------
+# 下载产物是否可用：非空 + 达到最小体积 + 不是 HTML 错误页 + 压缩包 magic 头正确
+# BOTM_MIN_SIZE 可调最小体积（字节，默认 1024）。
+_dl_valid(){
+  local f="$1" url="$2" min="${BOTM_MIN_SIZE:-1024}" head sz hx
+  [ -s "$f" ] || return 1
+  sz=$(wc -c <"$f" 2>/dev/null | tr -dc '0-9'); sz=${sz:-0}
+  [ "$sz" -ge "$min" ] 2>/dev/null || return 1
+  head=$(head -c 256 "$f" 2>/dev/null | tr -d '\000' | tr 'A-Z' 'a-z')
+  # 代理 / CDN 拦截页常返回 200 的 HTML（404 页、网关错误页），非空也不能当成功
+  case "$head" in
+    '<!doctype html'*|'<html'*|'<!--'*|'<?xml'*) return 1 ;;
+  esac
+  # 压缩包按 magic 头判，避免把 HTML 或纯文本当压缩包解压
+  case "$url" in
+    *.zip)
+      hx=$(head -c 2 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+      case "$hx" in 504b*) ;; *) return 1 ;; esac ;;
+    *.tar.gz|*.tgz)
+      hx=$(head -c 2 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+      case "$hx" in 1f8b*) ;; *) return 1 ;; esac ;;
+    *.tar.xz)
+      hx=$(head -c 6 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+      case "$hx" in fd377a585a00*) ;; *) return 1 ;; esac ;;
+  esac
+  return 0
+}
+
 dl(){
-  local src="$1" dest="$2" m
+  local src="$1" dest="$2"
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 下载 %s%s\n' "$D" "$src" "$O" >&2; return 0; }
-  rm -f "$dest"
-  # --speed-limit/--speed-time：低于 3KB/s 撑不过 12 秒就判失败，别一直挂着
-  # -C -：断了续传，不从头再来
-  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
-       --speed-limit 3072 --speed-time 12 -C - --progress-bar \
-       -o "$dest" "$src" 2>/dev/null && [ -s "$dest" ]; then
-    return 0
-  fi
+  local tmp="$dest.dl.$$"
+  # 单源内下载到临时文件，校验通过再 mv 落地；换源时临时文件重新建，
+  # 避免上一源留下的半截被 -C - 续传拼进真实产物。
+  _dl_one(){
+    local u="$1"
+    rm -f "$tmp"
+    # --speed-limit/--speed-time：低于 3KB/s 撑不过 12 秒就判失败，别一直挂着
+    # -C -：同源重试时断了续传，不从头再来
+    if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
+         --speed-limit 3072 --speed-time 12 -C - --progress-bar \
+         -o "$tmp" "$u" 2>/dev/null && _dl_valid "$tmp" "$u"; then
+      mv -f "$tmp" "$dest"; return 0
+    fi
+    rm -f "$tmp"; return 1
+  }
+  if _dl_one "$src"; then return 0; fi
   case "$src" in
     https://github.com/*|https://raw.githubusercontent.com/*) ;;
-    *) return 1 ;;
+    *) rm -f "$dest"; return 1 ;;
   esac
   # 实测 ghproxy.net / ghfast.top / gitmirror 全家已挂，只留 gh-proxy.com
-  local px="https://gh-proxy.com/"
   warn "直连失败，走镜像重试：gh-proxy.com"
-  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
-       --speed-limit 3072 --speed-time 12 -C - --progress-bar \
-       -o "$dest" "$px$src" 2>/dev/null && [ -s "$dest" ]; then
-    return 0
-  fi
+  if _dl_one "https://gh-proxy.com/$src"; then return 0; fi
   # 再兜一层 jsDelivr：raw 地址可以改写成 CDN 形式，国内多能直连
   case "$src" in
     https://raw.githubusercontent.com/*/*/*/*)
@@ -1491,13 +1553,9 @@ dl(){
       rp="${rest%%/*}"; rf="${rest#*/}"
       jd="https://cdn.jsdelivr.net/gh/$us/$rp@$rf"
       warn "走 jsDelivr：${jd#https://}"
-      if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 1800 \
-           --speed-limit 3072 --speed-time 12 -C - --progress-bar \
-           -o "$dest" "$jd" 2>/dev/null && [ -s "$dest" ]; then
-        return 0
-      fi ;;
+      if _dl_one "$jd"; then return 0; fi ;;
   esac
-  rm -f "$dest"
+  rm -f "$dest" "$tmp"
   return 1
 }
 
@@ -2659,7 +2717,8 @@ ensure_path_env(){
   case ":$PATH:" in *":$CMDPATH:"*) return 0 ;; esac
   local rc line
   line="export PATH=\"$CMDPATH:\$PATH\"  # hzab"
-  for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+  # 登录 shell 可能只读 .profile，交互式 shell 读 .bashrc/.zshrc；三处都补，避免新终端找不到命令
+  for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
     [ -f "$rc" ] || continue
     [ -w "$rc" ] || continue
     grep -qF '# hzab' "$rc" 2>/dev/null && continue
