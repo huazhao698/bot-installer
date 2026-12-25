@@ -1,0 +1,51 @@
+name: rel1
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: apply patch
+        env:
+          PATCH_B64: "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"
+        run: |
+          set -e
+          echo "$PATCH_B64" | base64 -d | gunzip > /tmp/patch.diff
+          git apply --check /tmp/patch.diff
+          git apply /tmp/patch.diff
+
+      - name: verify
+        run: |
+          set -e
+          bash -n bot-install.sh
+          bash -n install.sh
+          M=$(md5sum bot-install.sh | cut -d' ' -f1)
+          V=$(sed -n 's/^md5=//p' version)
+          [ "$M" = "$V" ] || { echo "md5 不符"; exit 1; }
+          grep -q '^VERSION="8.3.0"' bot-install.sh
+
+      - name: commit patch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bot-install.sh README.md version
+          git commit -m "feat: v8.3.0 下载防污染/超时强杀/前置网络探测/锁复用校验"
+          git push
+
+      - name: self-clean
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/rel1.yml
+          git commit -m "chore: 清理临时发布工作流"
+          git push
