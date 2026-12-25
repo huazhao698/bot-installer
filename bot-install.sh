@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.3.0"
-BUILD="20261225b"
+VERSION="8.3.1"
+BUILD="20261225c"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 # 安装目录 / 命令名 / 命令目录均可环境变量覆盖，多开并存时互不冲突：
@@ -241,15 +241,29 @@ pid_by_port(){
   printf '%s' "$p"
 }
 
+# 这个 PID 是不是真在这个 Bot 目录里跑：看 cwd，再看命令行里有没有目录路径
+pid_in_dir(){
+  local p="$1" dr="$2" want cwd cmd
+  want=$(readlink -f "$HOME/$dr" 2>/dev/null)
+  [ -n "$want" ] || want="$HOME/$dr"
+  cwd=$(readlink -f "/proc/$p/cwd" 2>/dev/null)
+  [ -n "$cwd" ] && [ "$cwd" = "$want" ] && return 0
+  cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+  case "$cmd" in *"$want"*|*"$HOME/$dr"*) return 0 ;; esac
+  return 1
+}
+
 # 这个 PID 是不是属于某个 Bot 目录（run.sh 里 exec 掉进程名后，只能靠 cwd 认）
 pid_owned_by(){
-  local pid="$1" dr="$2" cwd want
+  local pid="$1" dr="$2"
   [ -n "$pid" ] || return 1
-  want=$(readlink -f "$HOME/$dr" 2>/dev/null)
-  [ -n "$want" ] || return 1
-  cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null)
-  [ -n "$cwd" ] && [ "$cwd" = "$want" ] && return 0
-  # 兜底：run.sh 写下的 pid 文件
+  [ -n "$(readlink -f "$HOME/$dr" 2>/dev/null)" ] || return 1
+  # 有 /proc（Linux/Termux）：必须 cwd 或命令行对得上才算，防 PID 复用把别人的进程当成这个 Bot
+  if [ -d "/proc/$pid" ]; then
+    pid_in_dir "$pid" "$dr"
+    return $?
+  fi
+  # 没 /proc（macOS 等）只能信 run.sh 写下的 pid 文件
   [ -s "$HOME/$dr/.run.pid" ] && [ "$(head -n1 "$HOME/$dr/.run.pid" 2>/dev/null)" = "$pid" ] && return 0
   return 1
 }
@@ -259,13 +273,32 @@ bot_pid(){
   # 1) run.sh 自己写的 pid 文件最可靠（exec 换进程名后按名字就找不到了）
   if [ -s "$d/.run.pid" ]; then
     p=$(head -n1 "$d/.run.pid" 2>/dev/null)
-    [ -n "$p" ] && kill -0 "$p" 2>/dev/null || p=""
+    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+      # 防 PID 复用/复制目录带来陈旧 pid 文件：能看 /proc 就核对这个 PID 是否真在本目录里跑
+      if [ -d "/proc/$p" ] && ! pid_in_dir "$p" "$1"; then p=""; fi
+    else p=""; fi
   fi
   # 2) 再按命令行找 run.sh
   [ -n "$p" ] || p=$(pgrep -f "$d/run.sh" 2>/dev/null | head -n1)
   # 3) run.sh 里 exec 掉了（比如直接 exec node），按目录路径兜底
   [ -n "$p" ] || p=$(pgrep -f "$d/" 2>/dev/null | head -n1)
   printf '%s' "$p"
+}
+
+# 这个目录的 Bot 是不是"外连型协议端"（清单里类型为 bin 的 go-cqhttp / Lagrange）：
+# 它们自己不监听 2536，而是作为客户端反向去连 Bot 的 2536（ws-reverse）。
+# 所以判活、启停、健康检查都不能拿 2536 端口当条件，否则会误杀正在监听 2536 的 Bot。
+is_proto_bin(){
+  local dr="$1" l
+  case "$dr" in ''|*/*) return 1 ;; esac
+  for l in "${BOTS[@]}"; do
+    case "$l" in *'|'*) ;; *) continue ;; esac
+    if [ "$(printf '%s' "$l" | cut -d'|' -f4)" = "$dr" ]; then
+      [ "$(printf '%s' "$l" | cut -d'|' -f3)" = bin ]
+      return $?
+    fi
+  done
+  return 1
 }
 
 # 这个 Bot 自己在听的端口（按 PID 归属查，不把系统里别人的 8080 算进来）
@@ -276,7 +309,8 @@ bot_ports(){
     ports=$(ss -lntp 2>/dev/null | grep -E "pid=($pids)," | awk '{print $4}' \
             | sed 's/.*://' | sort -un | paste -sd',' - 2>/dev/null)
   fi
-  if [ -z "$ports" ] && port_open 2536; then ports="2536"; fi
+  # 协议端不监听 2536，不能把别的 Bot 的 2536 算成它的
+  if [ -z "$ports" ] && ! is_proto_bin "$1" && port_open 2536; then ports="2536"; fi
   printf '%s' "$ports"
 }
 
@@ -298,6 +332,14 @@ http_status(){
 # 返回 0=健康 1=没起 2=端口在听但接口没响应 3=端口在听但接口报错
 bot_health(){
   local dr="$1" port="${2:-2536}" code
+  # 协议端（go-cqhttp / Lagrange）反向连 Bot 的 2536，自身不监听任何固定端口：
+  # 只能看进程是否活着，不能拿端口说它"没起来"
+  if is_proto_bin "$dr"; then
+    if [ -n "$(bot_pid "$dr")" ]; then
+      printf '协议端进程运行中（反向连 Bot 的 %s，自身不监听该端口）' "$port"; return 0
+    fi
+    printf '协议端进程未运行'; return 1
+  fi
   port_open "$port" || { printf '端口 %s 未监听' "$port"; return 1; }
   code=$(http_status "http://127.0.0.1:$port/status")
   case "$code" in
@@ -320,9 +362,16 @@ resolve_bot(){
 
 # 停一个 Bot：先整棵树 TERM，6 秒不退再 KILL，最后确认确实没了
 svc_stop(){
-  local dr="$1" pid i
+  local dr="$1" pid i _alive pb=0 _pp
+  is_proto_bin "$dr" && pb=1
   pid=$(bot_pid "$dr")
-  [ -n "$pid" ] || pid=$(pid_by_port "$PROTO_API_PORT")
+  # 端口反查必须确认"2536 确实是这个目录的进程在听"才采信：
+  # 否则 stop 一个没在跑的 Bot 时，会把正在听 2536 的另一个 Bot 当成本 Bot 杀掉。
+  # 协议端（bin）不监听 2536，更不能用端口反查。
+  if [ -z "$pid" ] && [ "$pb" = 0 ] && port_open "$PROTO_API_PORT"; then
+    _pp=$(pid_by_port "$PROTO_API_PORT")
+    pid_owned_by "$_pp" "$dr" && pid="$_pp"
+  fi
   if [ -z "$pid" ]; then
     printf '%s  %s 本来就没在跑%s\n' "$D" "$dr" "$O" >&2
     return 1
@@ -332,12 +381,13 @@ svc_stop(){
   for i in 1 2 3 4 5 6; do
     sleep 1
     _alive=$(bot_pid "$dr")
-    [ -n "$_alive" ] || { port_open "$PROTO_API_PORT" && _alive="port"; }
+    if [ -z "$_alive" ] && [ "$pb" = 0 ] && port_open "$PROTO_API_PORT"; then _alive="port"; fi
     [ -z "$_alive" ] && break
     [ "$i" = 6 ] && pkill -KILL -f "$HOME/$dr/run.sh" 2>/dev/null
   done
   rm -f "$HOME/$dr/.run.pid" 2>/dev/null
-  if [ -z "$(bot_pid "$dr")" ] && ! port_open "$PROTO_API_PORT"; then
+  # 协议端停止后 2536 是 Bot 在听，与本目录无关：只确认进程没了即可
+  if [ -z "$(bot_pid "$dr")" ] && { [ "$pb" = 1 ] || ! port_open "$PROTO_API_PORT"; }; then
     printf '%s  ✔ 已停止：%s%s\n' "$G" "$dr" "$O" >&2
     return 0
   fi
@@ -348,15 +398,21 @@ svc_stop(){
 # 后台起一个 Bot：setsid 脱离终端，输出追加到 ~/.bots/<dir>.out，起来后盯端口
 SVC_NEW=0   # 本次 svc_start 是否真的新拉起了一个进程（1=新起，0=本来就在跑）
 svc_start(){
-  local dr="$1" pid _pv
+  local dr="$1" pid _pv pb=0
   SVC_NEW=0
   [ -f "$HOME/$dr/run.sh" ] || { printf '%s  %s 没有 run.sh，先重新安装%s\n' "$R" "$dr" "$O" >&2; return 1; }
+  is_proto_bin "$dr" && pb=1
   pid=$(bot_pid "$dr")
-  if [ -z "$pid" ] && port_open "$PROTO_API_PORT"; then
+  if [ -z "$pid" ] && [ "$pb" = 0 ] && port_open "$PROTO_API_PORT"; then
     _pv=$(pid_by_port "$PROTO_API_PORT")
     pid_owned_by "$_pv" "$dr" && pid="$_pv"
   fi
   if [ -n "$pid" ]; then
+    # 协议端（go-cqhttp / Lagrange）不监听 2536：进程在就是已在运行
+    if [ "$pb" = 1 ]; then
+      printf '%s  %s 已在运行（PID %s），不用重复启动%s\n' "$G" "$dr" "$pid" "$O" >&2
+      return 0
+    fi
     # 进程在 ≠ 能用：有的 Bot 卡死或崩在加载阶段，端口一直不通，直接说"已在运行"会误导
     if port_open "$PROTO_API_PORT"; then
       local _lp=""; _lp=$(pid_by_port "$PROTO_API_PORT")
@@ -374,7 +430,8 @@ svc_start(){
     return 1
   fi
   # 端口被别的程序占着时，装好也起不来——先把"谁占了"说清楚，别让它默默失败
-  if port_open "$PROTO_API_PORT"; then
+  # 协议端不用 2536，跳过这段检查
+  if [ "$pb" = 0 ] && port_open "$PROTO_API_PORT"; then
     local _occ _cmd _own=0 _i
     _occ=$(pid_by_port "$PROTO_API_PORT")
     _cmd=""
@@ -403,8 +460,42 @@ svc_start(){
 }
 
 # 后台起来之后盯一会儿：进程在不在、端口通不通，实时报秒数
+# 协议端（go-cqhttp / Lagrange）不监听 2536：改为"进程活着 + 连续稳定 3 秒"，刚起秒退立刻判失败
 await_up(){
-  local d="$1" lim="${2:-15}" port="${3:-2536}" t=0 pid _ownp
+  local d="$1" lim="${2:-15}" port="${3:-2536}" t=0 pid _ownp seen=0
+  if is_proto_bin "$d"; then
+    while [ "$t" -lt "$lim" ]; do
+      pid=$(bot_pid "$d")
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        seen=$((seen+1))
+        if [ "$seen" -ge 3 ]; then
+          printf '%s  ✔ 已就绪：PID %s（协议端，%ss）%s\n' "$G" "$pid" "$t" "$O"
+          printf '%s     它是反向去连 Bot 的 %s，自己不监听该端口；接没接上看 %s log %s%s\n' \
+            "$D" "$port" "$CMDNAME" "$d" "$O"
+          return 0
+        fi
+        if [ -t 2 ]; then
+          printf '\r%s  … 协议端进程已起（PID %s），观察是否稳定 %ss/%ss%s   ' "$D" "$pid" "$t" "$lim" "$O"
+        fi
+      else
+        if [ "$seen" -gt 0 ] || [ "$t" -ge 3 ]; then
+          # 见过进程又消失了（或等了 3 秒还没出现）：秒退，不用把上限耗完
+          printf '\n'
+          warn "协议端进程没起来/已退出，最后 12 行输出："
+          tail -n 12 "$BASE/$d.out" 2>/dev/null | sed 's/^/    /' >&2
+          return 1
+        fi
+        if [ -t 2 ]; then
+          printf '\r%s  … 等协议端进程出现 %ss/%ss%s   ' "$D" "$t" "$lim" "$O"
+        fi
+      fi
+      sleep 1; t=$((t+1))
+    done
+    printf '\n'
+    warn "协议端进程没起来，最后 12 行输出："
+    tail -n 12 "$BASE/$d.out" 2>/dev/null | sed 's/^/    /' >&2
+    return 1
+  fi
   while [ "$t" -lt "$lim" ]; do
     pid=$(bot_pid "$d")
     if [ -z "$pid" ] && port_open "$port"; then
@@ -2982,6 +3073,10 @@ cat > "$f" <<'EOF'
  1) 一直重连：Bot 没起来，或端口/模式（正向/反向）对不上
  2) 登录提示版本过低：go-cqhttp 维护趋缓，连接不稳可换 Lagrange（需 proot）
  3) 二维码刷不出来：关掉代理再试
+ 4) 日志出现「当前协议不支持二维码登录，请配置账号密码登录」后直接退出：
+    这个版本的 go-cqhttp 空密码不再支持扫码。把 QQ 密码填进
+    ~/go-cqhttp/config.yml 的 account.password（保留双引号），保存后重新启动；
+    不想填密码就用 Lagrange.OneBot（在协议端管理里选第 2 项）。
 EOF
 ;;
 lagrange)
@@ -3187,12 +3282,18 @@ EOF
     fi
   fi
   proto_guide gocq
+  local _login_hint=""
+  # 实测 go-cqhttp v1.2.0：密码留空时会报「当前协议不支持二维码登录」然后直接退出，
+  # 所以空密码时提前把补救办法说清楚，别让用户对着秒退的窗口发懵
+  case "$pass" in
+    '') _login_hint="\n注意：密码留空时若日志出现「当前协议不支持二维码登录」，\n把 QQ 密码填进 $cfg 的 password（保留引号）再启动，或改用 Lagrange.OneBot" ;;
+  esac
   if [ "$yz" = 1 ] && [ "$zb" = 1 ]; then
-    msg "下一步" "1) 先启动 Yunzai 系 Bot（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录：反向 2536 与正向 6700 会同时生效\n\n教程：$BASE/协议端-gocq-教程.txt"
+    msg "下一步" "1) 先启动 Yunzai 系 Bot（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录：反向 2536 与正向 6700 会同时生效${_login_hint}\n\n教程：$BASE/协议端-gocq-教程.txt"
   elif [ "$zb" = 1 ]; then
-    msg "下一步" "1) 先启动 ZeroBot / ZeroBot-Plugin\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录，看到正向 WS 监听 6700 即接上\n\n教程：$BASE/协议端-gocq-教程.txt"
+    msg "下一步" "1) 先启动 ZeroBot / ZeroBot-Plugin\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录，看到正向 WS 监听 6700 即接上${_login_hint}\n\n教程：$BASE/协议端-gocq-教程.txt"
   else
-    msg "下一步" "1) 先把 Bot 起起来（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录\n\n教程：$BASE/协议端-gocq-教程.txt"
+    msg "下一步" "1) 先把 Bot 起起来（TRSS-Yunzai → 前台启动）\n2) 再 cd ~/go-cqhttp && ./go-cqhttp\n3) 扫码登录${_login_hint}\n\n教程：$BASE/协议端-gocq-教程.txt"
   fi
 }
 
@@ -3257,14 +3358,22 @@ proto_botcfg(){   # $1=milky|satori  $2=端口
 proto_check(){
   cls
   printf '\n%s协议链路自检%s\n\n' "$C" "$O"
-  local hb code
-  hb=$(proto_host) || hb="（未装 Bot）"
-  printf '  Bot 目录 ：%s\n' "$hb"
+  local hb code _l _dr _inst=""
+  for _l in "${BOTS[@]}"; do
+    _dr=$(f "$_l" 4); [ -d "$HOME/$_dr" ] && _inst="$_inst${_inst:+、}$_dr"
+  done
+  hb=$(proto_host) || hb="${_inst:-（未装 Bot）}"
+  printf '  已装 Bot ：%s\n' "$hb"
   code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$PROTO_API_PORT$PROTO_API_PATH" 2>/dev/null)
   if [ -n "$code" ] && [ "$code" != "000" ]; then
-    printf '  Bot 端口 ：%s✔ %s 在监听（HTTP %s）%s\n' "$G" "$PROTO_API_PORT" "$code" "$O"
+    printf '  反向端口 ：%s✔ %s 在监听（HTTP %s，Yunzai 系 OneBotv11 接口）%s\n' "$G" "$PROTO_API_PORT" "$code" "$O"
   else
-    printf '  Bot 端口 ：%s✘ %s 无响应，Bot 没起或端口被改%s\n' "$R" "$PROTO_API_PORT" "$O"
+    printf '  反向端口 ：%s✘ %s 无响应（只有 Yunzai 系 Bot 会听这个口；ZeroBot 系看下面的 6700）%s\n' "$R" "$PROTO_API_PORT" "$O"
+  fi
+  if port_open 6700; then
+    printf '  正向端口 ：%s✔ 6700 在监听（ZeroBot 系从这接）%s\n' "$G" "$O"
+  else
+    printf '  正向端口 ：%s- 6700 未监听（只在 go-cqhttp 写了正向 WS 且已登录后才会有）%s\n' "$D" "$O"
   fi
   if command -v pgrep >/dev/null 2>&1 && pgrep -x go-cqhttp >/dev/null 2>&1; then
     printf '  go-cqhttp：%s✔ 在运行%s\n' "$G" "$O"
@@ -3506,7 +3615,7 @@ do_update(){
 }
 
 do_status(){
-  local mode="${1:-}" only="${2:-}" l nm dr pid st port rss last up
+  local mode="${1:-}" only="${2:-}" l nm dr pid st port rss last up _stp
   while true; do
     cls
     banner "运行状态 · $(date +%H:%M:%S)"
@@ -3519,7 +3628,12 @@ do_status(){
       [ -d "$HOME/$dr" ] || continue
       any=1
       pid=$(bot_pid "$dr")
-      [ -n "$pid" ] || pid=$(pid_by_port "$PROTO_API_PORT")
+      # 端口反查只有在"2536 确实是这个目录的进程在听"时才采信，且协议端不监听 2536：
+      # 否则会把这会儿正在听 2536 的别的 Bot 显示到已停的 Bot 头上
+      if [ -z "$pid" ] && ! is_proto_bin "$dr" && port_open "$PROTO_API_PORT"; then
+        _stp=$(pid_by_port "$PROTO_API_PORT")
+        pid_owned_by "$_stp" "$dr" && pid="$_stp"
+      fi
       if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         st="${G}运行中${O}"
         up=$(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ')
@@ -3531,7 +3645,7 @@ do_status(){
         port=$(bot_ports "$dr")
         [ -n "$port" ] || port="-"
         [ -n "$up" ] || up="-"
-      elif port_open "$PROTO_API_PORT"; then
+      elif ! is_proto_bin "$dr" && port_open "$PROTO_API_PORT" && pid_owned_by "$(pid_by_port "$PROTO_API_PORT")" "$dr"; then
         st="${G}运行中${O}"; pid="端口"; port="$PROTO_API_PORT"; up="-"; rss="-"
       else
         st="${D}已停止${O}"; pid="-"; up="-"; port="-"; rss="-"
