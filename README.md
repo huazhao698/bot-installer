@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.1.6**（BUILD 20261222h）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.2.0**（BUILD 20261225a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -8,9 +8,9 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
 ```
 
-> 国内拉不动 raw 时（常见 `curl: (35) Recv failure: Connection reset by peer`）用这条**自带四个镜像的入口**，哪个通算哪个（一行，整段复制）：
+> 国内拉不动 raw 时（常见 `curl: (35) Recv failure: Connection reset by peer`）用这条**自带五个镜像的入口**，哪个通算哪个（一行，整段复制）：
 > ```bash
-> f=/tmp/hzab.sh; for u in https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh; do curl -fsSL --connect-timeout 6 --max-time 60 "$u" -o "$f" && break; done; bash "$f"
+> f=/tmp/hzab.sh; for u in https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://fastly.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh; do curl -fsSL --connect-timeout 6 --max-time 60 "$u" -o "$f" && break; done; bash "$f"
 > ```
 >
 > 说明：jsDelivr / gcore 对 `@main` 有 CDN 缓存，刚发版的几分钟里可能还给上一版文件。入口脚本会拿 `version` 里的 md5 逐字节校验，对不上就自动换下一个源，所以不会执行到半截文件；要立刻用上最新版，走上面第一条 raw 入口，或装好后 `hzab --self-update`。
@@ -73,7 +73,7 @@ bash bot-install.sh --list         # 查看支持的 Bot
 bash bot-install.sh --check        # 环境自检
 bash bot-install.sh --verify       # 逐个探测清单里的下载地址是否还活着
 bash bot-install.sh --update       # 只刷新清单
-bash bot-install.sh --self-update  # 更新脚本自身（三源 + 语法校验，不降级）
+bash bot-install.sh --self-update  # 更新脚本自身（五源 + md5/语法校验，不降级）
 bash bot-install.sh --uninstall 8  # 删掉某个 Bot（含目录），支持编号或名称
 bash bot-install.sh --version
 bash bot-install.sh --help
@@ -183,7 +183,7 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 - 类型：`node` / `py` / `go` / `gobuild` / `plugin` / `bin`
 - 第 8 段 `pymax` 可选（如 `3.11`）：装依赖锁死老版本的项目时，脚本会优先挑不超过该版本的 `python3.X` 建 venv
 - 二进制项支持按平台挑：`[linux-arm64]地址;[win-amd64]地址;…`
-- 三源拉取：raw → jsDelivr → ghproxy，全失败退本地缓存，再退脚本内置默认
+- 五源拉取：raw → gh-proxy → jsDelivr(cdn / gcore / fastly)，全失败退本地缓存，再退脚本内置默认
 - 想自己维护清单：`BOTM_MANIFEST=/path/to/bots.conf hzab`
 - 每条记录都会校验：编号必须是数字、类型必须是六种之一、目录必须是单层普通名字；不合格的行跳过并提示，不会中断整份清单
 - 只要还剩一条合法记录就继续用你的清单；一条都不合法（比如代理返回了 HTML 错误页）才回退内置默认
@@ -200,6 +200,11 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 | `BOTM_COLOR=1` | 强制上色（输出被重定向时也能看到颜色） |
 | `NO_COLOR=1` / `BOTM_NOCOLOR=1` | 关闭全部颜色，纯文本输出 |
 | `BOTM_MANIFEST=` | 指定本地清单文件 |
+| `BOTM_BASE=` | 安装数据目录（默认 `~/.bots`）；多开并存时给每个实例不同目录 |
+| `BOTM_CMD_NAME=` | 落地命令名（默认 `hzab`）；多开时避免命令冲突 |
+| `BOTM_CMD_PATH=` | 命令落地目录（默认按平台自动判定） |
+| `BOTM_CMD_ALIASES=` | 额外命令别名（空格分隔，默认 `<主命令> botm`） |
+| `BOTM_EXTRA_URLS=` | 追加自建镜像地址（逗号分隔，`__P__` 占位符替换为仓库内相对路径） |
 | `BOTM_SERVICE=` | 强制服务类型，如 `BOTM_SERVICE=systemd` |
 | `UNITDIR=` | 覆盖 systemd 单元目录（默认 `/etc/systemd/system`） |
 | `BOTM_QQ=` / `BOTM_PROTOPASS=` | 非交互传协议端账号密码 |
@@ -262,6 +267,12 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.2.0** 对标 TRSS 官方脚本补齐可配置性与多源冗余：
+  - **下载源从 4 个扩到 5 个**：raw → gh-proxy → jsDelivr(cdn / gcore / fastly)，新增 fastly 官方节点；清单、自更新、引导入口三处共用同一套源生成逻辑，不再各写一份漂移。
+  - **安装目录 / 命令名 / 命令目录 / 别名均可环境变量覆盖**（`BOTM_BASE` / `BOTM_CMD_NAME` / `BOTM_CMD_PATH` / `BOTM_CMD_ALIASES`），多个实例并存时命令、目录互不冲突；自建镜像用 `BOTM_EXTRA_URLS` 追加。
+  - **Windows / MSYS2 / WSL 自动生成桌面快捷方式**（找不到 PowerShell 或非 Windows 环境静默跳过，不阻断安装）；命令名做白名单校验，防环境变量注入命令行。
+  - 保留既有优势：纯可读 bash 可审计、七类包管理器识别、单实例锁、端口归属复核、断点续装；未引入 TRSS 强绑 Arch、闭源混淆、tmux 依赖等做法。
 
 - **v8.1.6** 入口脚本不再被 CDN 缓存牵着走：
   - 之前 `install.sh` 取 `version` 是"第一个源取到就停"，而几个镜像的 `@main` 刷新时间不同（实测同一时刻 jsDelivr 给 8.1.3、gcore 给 8.1.4、raw 给 8.1.5），于是刚发版就跑一键命令的人可能装到旧版。

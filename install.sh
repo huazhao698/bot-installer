@@ -7,22 +7,30 @@
 #   bash <(curl -fsSL https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh)
 #   curl -fsSLO .../install.sh && bash install.sh
 #============================================
-BASE_URL="https://raw.githubusercontent.com/huazhao698/bot-installer/main"
+GH_REPO="huazhao698/bot-installer"
+BASE_URL="https://raw.githubusercontent.com/$GH_REPO/main"
 TS=$(date +%s)
-DEST_DIR="$HOME/.bots"
+DEST_DIR="${BOTM_BASE:-$HOME/.bots}"
 TMP="$DEST_DIR/installer.sh"
 VER="$DEST_DIR/version.remote"
 mkdir -p "$DEST_DIR" 2>/dev/null || { echo "无法创建 $DEST_DIR"; exit 1; }
 
 # raw.githubusercontent 在部分国内线路会被 RST（curl: (35) Connection reset），
-# 所以入口一律多源轮询：raw → gh-proxy → jsDelivr(cdn/gcore)。顺序按实测可用性排。
+# 所以入口一律多源轮询：raw → gh-proxy → jsDelivr(cdn/gcore/fastly)。顺序按实测可用性排。
+# 额外自建镜像用 BOTM_EXTRA_URLS 追加（逗号分隔，__P__ 占位符替换为相对路径）。
 src_urls(){   # src_urls <仓库内相对路径>
-  local p="$1"
+  local p="$1" x
   printf '%s\n' \
     "$BASE_URL/$p?t=$TS" \
-    "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/$p" \
-    "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/$p" \
-    "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/$p"
+    "https://gh-proxy.com/https://raw.githubusercontent.com/$GH_REPO/main/$p" \
+    "https://cdn.jsdelivr.net/gh/$GH_REPO@main/$p" \
+    "https://gcore.jsdelivr.net/gh/$GH_REPO@main/$p" \
+    "https://fastly.jsdelivr.net/gh/$GH_REPO@main/$p"
+  local IFS=,
+  for x in ${BOTM_EXTRA_URLS:-}; do
+    x="${x#"${x%%[![:space:]]*}"}"
+    [ -n "$x" ] && printf '%s\n' "${x//__P__/$p}"
+  done
 }
 
 fetch(){   # fetch <url> <out>

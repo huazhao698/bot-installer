@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v7.4.2  ·  全平台
+#  Bot 安装管理器  v8.2.0  ·  全平台
 #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
@@ -24,17 +24,21 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.1.6"
-BUILD="20261222h"
+VERSION="8.2.0"
+BUILD="20261225a"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
-BASE="$HOME/.bots"
+# 安装目录 / 命令名 / 命令目录均可环境变量覆盖，多开并存时互不冲突：
+#   BOTM_BASE=<目录>  BOTM_CMD_NAME=<命令名>  BOTM_CMD_PATH=<命令目录>
+#   BOTM_CMD_ALIASES=<空格分隔别名>
+BASE="${BOTM_BASE:-$HOME/.bots}"
 LOG="$BASE/install.log"
-CMDPATH="${PREFIX:+$PREFIX/bin}"
-CMDNAME="hzab"
-# 装完直接输 hzab 进菜单；botm 保留做兼容。
+CMDPATH="${BOTM_CMD_PATH:-${PREFIX:+$PREFIX/bin}}"
+CMDNAME="${BOTM_CMD_NAME:-hzab}"
+# 装完直接输主命令进菜单；botm 保留做兼容别名。
 # 故意不占用 tsab / tsb —— 那是 TRSS 官方脚本的命令名，抢了会打架。
-CMDALIASES="hzab botm"
+CMDALIASES="${BOTM_CMD_ALIASES:-$CMDNAME botm}"
+GH_REPO="huazhao698/bot-installer"
 DRYRUN="${DRYRUN:-0}"
 # AUTO=1：非交互模式（--install 时），所有确认自动通过
 AUTO="${BOTM_AUTO:-0}"
@@ -585,8 +589,10 @@ detect_env(){
   fi
   [ -n "$BOTM_SERVICE" ] && SERVICE="$BOTM_SERVICE"
 
-  # 命令落地目录
-  if [ "$OS" = termux ]; then
+  # 命令落地目录（BOTM_CMD_PATH 显式指定时不做自动判定）
+  if [ -n "${BOTM_CMD_PATH:-}" ]; then
+    CMDPATH="$BOTM_CMD_PATH"
+  elif [ "$OS" = termux ]; then
     CMDPATH="$PREFIX/bin"
   elif [ "$(id -u 2>/dev/null)" = "0" ] && [ -d /usr/local/bin ]; then
     CMDPATH="/usr/local/bin"
@@ -1259,12 +1265,25 @@ DEFAULT_BOTS=(
 #  远程清单：每次启动从 GitHub 拉最新 Bot 地址
 #  拉不到就退回本地缓存，再退回内置默认
 #------------------------------------------------------------
-MANIFEST_URLS=(
-"https://raw.githubusercontent.com/huazhao698/bot-installer/main/bots.conf"
-"https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bots.conf"
-"https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bots.conf"
-"https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bots.conf"
-)
+# 仓库内相对路径 → 候选下载地址（直连 raw → gh-proxy → jsDelivr 三节点）
+# 额外自建镜像用 BOTM_EXTRA_URLS 追加（逗号分隔，__P__ 占位符替换为相对路径）
+repo_urls(){
+  local p="$1" x
+  printf '%s\n' \
+    "https://raw.githubusercontent.com/$GH_REPO/main/$p" \
+    "https://gh-proxy.com/https://raw.githubusercontent.com/$GH_REPO/main/$p" \
+    "https://cdn.jsdelivr.net/gh/$GH_REPO@main/$p" \
+    "https://gcore.jsdelivr.net/gh/$GH_REPO@main/$p" \
+    "https://fastly.jsdelivr.net/gh/$GH_REPO@main/$p"
+  local IFS=,
+  for x in ${BOTM_EXTRA_URLS:-}; do
+    x="${x#"${x%%[![:space:]]*}"}"   # 去前导空白
+    [ -n "$x" ] && printf '%s\n' "${x//__P__/$p}"
+  done
+}
+
+MANIFEST_URLS=()
+while IFS= read -r u; do [ -n "$u" ] && MANIFEST_URLS+=("$u"); done < <(repo_urls bots.conf)
 MANIFEST_CACHE="$BASE/bots.conf"
 MANIFEST_SRC=""
 BOTS=()
@@ -2650,6 +2669,31 @@ ensure_path_env(){
   PATH="$CMDPATH:$PATH"; export PATH
 }
 
+# Windows/MSYS2 / WSL：在桌面生成命令快捷方式；类 Unix 跳过，任何失败都不阻断安装
+make_shortcut(){
+  [ "$DRYRUN" = 1 ] && return 0
+  local target args pwsh ps
+  case "$OS" in
+    msys)
+      target="$(command -v bash 2>/dev/null)"
+      args="-lc \"$CMDNAME\""
+      ;;
+    *)
+      case "$OSNAME" in *WSL*|*wsl*) ;; *) return 0 ;; esac
+      target="$(command -v wsl.exe 2>/dev/null || echo /mnt/c/Windows/System32/wsl.exe)"
+      args="-e bash -lc \"$CMDNAME\""
+      ;;
+  esac
+  [ -n "$target" ] || return 0
+  # 命令名白名单，避免环境变量注入 PowerShell 命令行
+  case "$CMDNAME" in *[!A-Za-z0-9_-]*) return 0 ;; esac
+  if command -v cygpath >/dev/null 2>&1; then target="$(cygpath -w "$target" 2>/dev/null || echo "$target")"; fi
+  pwsh="$(command -v pwsh 2>/dev/null || command -v powershell.exe 2>/dev/null || command -v powershell 2>/dev/null)"
+  [ -n "$pwsh" ] || return 0
+  ps="\$w=New-Object -ComObject WScript.Shell; \$d=[Environment]::GetFolderPath('Desktop'); \$s=\$w.CreateShortcut(\"\$d\\$CMDNAME.lnk\"); \$s.TargetPath='$target'; \$s.Arguments='$args'; \$s.Save()"
+  "$pwsh" -NoProfile -Command "$ps" >/dev/null 2>&1 && ok "已生成桌面快捷方式：$CMDNAME" || true
+}
+
 write_launcher(){
   [ "$DRYRUN" = 1 ] && return 0
   persist_self
@@ -2662,6 +2706,7 @@ write_launcher(){
     chmod +x "$CMDPATH/$n" 2>/dev/null
   done
   ensure_path_env
+  make_shortcut
 }
 
 
@@ -3289,10 +3334,11 @@ do_doctor(){
   for u in "${MANIFEST_URLS[@]}"; do
     n=$((n+1))
     case "$u" in
-      *gcore*)    host="gcore" ;;
-      *gh-proxy*) host="gh-proxy" ;;
-      *jsdelivr*) host="jsdelivr" ;;
-      *)          host="raw" ;;
+      *fastly.jsdelivr*) host="fastly" ;;
+      *gcore.jsdelivr*) host="gcore" ;;
+      *cdn.jsdelivr*)   host="cdn" ;;
+      *gh-proxy*)      host="gh-proxy" ;;
+      *)               host="raw" ;;
     esac
     code=""; sp=0
     read -r code sp < "$tmpd/$n.sp" 2>/dev/null || true
@@ -3304,7 +3350,7 @@ do_doctor(){
   rm -rf "$tmpd"
   printf '  %-6s%s\n' "网络" "$netline" >&2
   if [ "$okcnt" = 0 ]; then
-    printf '  %-6s %s✘ 四个源全不通：先解决网络/代理再装%s\n' "" "$R" "$O" >&2
+    printf '  %-6s %s✘ 全部下载源不通：先解决网络/代理再装%s\n' "" "$R" "$O" >&2
     nok=$((nok+1))
   fi
 
@@ -3605,18 +3651,11 @@ case "${1:-}" in
   --self-update)
     persist_self
     TS=$(date +%s)
-    SELF_URLS=(
-      "https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh?t=$TS"
-      "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/bot-install.sh"
-      "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
-      "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/bot-install.sh"
-    )
-    VER_URLS=(
-      "https://raw.githubusercontent.com/huazhao698/bot-installer/main/version?t=$TS"
-      "https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/version"
-      "https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/version"
-      "https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/version"
-    )
+    SELF_URLS=(); VER_URLS=()
+    while IFS= read -r u; do SELF_URLS+=("$u"); done < <(repo_urls bot-install.sh)
+    while IFS= read -r u; do VER_URLS+=("$u"); done < <(repo_urls version)
+    # 直连 raw 首条加时间戳，防 CDN/本地缓存拿到旧文件
+    SELF_URLS[0]="${SELF_URLS[0]}?t=$TS"; VER_URLS[0]="${VER_URLS[0]}?t=$TS"
     # 版本文件是唯一真源：name / version / md5。拿不到就退回"语法能过就装"
     WANT_MD5=""; WANT_VER=""
     for url in "${VER_URLS[@]}"; do
