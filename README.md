@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.3.1**（BUILD 20261225c）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.3.2**（BUILD 20261225d）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -10,8 +10,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/mai
 
 > 国内拉不动 raw 时（常见 `curl: (35) Recv failure: Connection reset by peer`）用这条**自带五个镜像的入口**，哪个通算哪个（一行，整段复制）：
 > ```bash
-> f=/tmp/hzab.sh; for u in https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://fastly.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh; do curl -fsSL --connect-timeout 6 --max-time 60 "$u" -o "$f" && break; done; bash "$f"
+> f="${TMPDIR:-$HOME}/hzab.sh"; for u in https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://fastly.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh; do curl -fsSL --connect-timeout 6 --max-time 60 "$u" -o "$f" && break; done; bash "$f"
 > ```
+>
+> Termux / ZeroTermux 上用这条：`/tmp` 在 Termux 里不存在（会报 `curl: (23) Failure writing output to destination`），所以落盘目录用 `$TMPDIR`（Termux 自带）或 `$HOME`；另外手机网络下 raw 经常直接 `Connection refused`，走镜像才有戏。
 >
 > 说明：jsDelivr / gcore 对 `@main` 有 CDN 缓存，刚发版的几分钟里可能还给上一版文件。入口脚本会拿 `version` 里的 md5 逐字节校验，对不上就自动换下一个源，所以不会执行到半截文件；要立刻用上最新版，走上面第一条 raw 入口，或装好后 `hzab --self-update`。
 
@@ -268,6 +270,10 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.3.2** Termux 上镜像入口写盘失败的修正：
+  - README 的「五镜像入口」原先落盘到 `/tmp/hzab.sh`，而 Termux / ZeroTermux 的根目录没有可写的 `/tmp`，于是每个源都 `curl: (23) Failure writing output to destination`，最后 `bash: /tmp/hzab.sh: No such file or directory`。
+  - 现在落盘目录改为 `${TMPDIR:-$HOME}/hzab.sh`（Termux 的 `TMPDIR` 是它自己的 `$PREFIX/tmp`，其他系统退回 `$HOME`），并补充说明；脚本本体不依赖 `/tmp`，无需改动。
 
 - **v8.3.1** 协议端（go-cqhttp / Lagrange）启停与判活纠正：
   - **协议端不再拿 2536 当判活条件**：go-cqhttp / Lagrange 是反向去连 Bot 的 2536，自己并不监听它。之前 `start` 会等满 20 秒判失败、`health` 报「端口未监听」；现在协议端按「进程活着且连续稳定 3 秒」判就绪，刚起秒退立刻判失败并打印最后 12 行输出。
