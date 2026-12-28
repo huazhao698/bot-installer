@@ -5,18 +5,25 @@
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh)
 ```
 
-> 国内拉不动 raw 时（常见 `curl: (35) Recv failure: Connection reset by peer`）用这条**自带五个镜像的入口**，哪个通算哪个（一行，整段复制）：
+> **这一条就是全部**：手机（Termux / ZeroTermux）、电脑、服务器通用，国内网络不用挂代理、不用换链接。它经 jsDelivr CDN 直出 GitHub 仓库里的 `install.sh`，装到本机后，后续拉取主脚本和更新由脚本内部自动多源轮询（raw → gh-proxy → jsDelivr），全失败才报错。
+>
+> 说明：`cdn.jsdelivr.net` 偶发抽风时，把命令里的 `cdn.jsdelivr.net` 换成 `fastly.jsdelivr.net` 或 `gcore.jsdelivr.net`，其余不变即可。jsDelivr 对 `@main` 有分钟级缓存，刚发版的几分钟内可能拿到上一版；入口会按 `version` 里的 md5 逐字节校验，对不上会自动换源，也可以装好后 `hzab --self-update` 强制刷新。
+>
+> <details><summary>备用：raw 直连 / 五镜像兜底（一般用不到）</summary>
+>
+> GitHub raw 直连（部分国内线路会 `curl: (7) Connection refused` 或 `(35) Connection reset by peer`）：
+> ```bash
+> bash <(curl -fsSL https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh)
+> ```
+> 五镜像依次尝试（Termux 上没有 `/tmp`，所以落盘到 `$TMPDIR` 或 `$HOME`）：
 > ```bash
 > f="${TMPDIR:-$HOME}/hzab.sh"; for u in https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://gh-proxy.com/https://raw.githubusercontent.com/huazhao698/bot-installer/main/install.sh https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://gcore.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh https://fastly.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh; do curl -fsSL --connect-timeout 6 --max-time 60 "$u" -o "$f" && break; done; bash "$f"
 > ```
 >
-> Termux / ZeroTermux 上用这条：`/tmp` 在 Termux 里不存在（会报 `curl: (23) Failure writing output to destination`），所以落盘目录用 `$TMPDIR`（Termux 自带）或 `$HOME`；另外手机网络下 raw 经常直接 `Connection refused`，走镜像才有戏。
->
-> 说明：jsDelivr / gcore 对 `@main` 有 CDN 缓存，刚发版的几分钟里可能还给上一版文件。入口脚本会拿 `version` 里的 md5 逐字节校验，对不上就自动换下一个源，所以不会执行到半截文件；要立刻用上最新版，走上面第一条 raw 入口，或装好后 `hzab --self-update`。
-
+> </details>
 
 装完会得到一个命令 **`hzab`**（`botm` 为等价旧名）。此后任意目录输 `hzab` 就回到菜单；已装过的 Bot 带 `[已安装]` 标记，选中即进启停菜单。
 
@@ -304,6 +311,7 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
   - **pkg 非交互**：`pkg_update`、`termux_repo_fast`、`termux_repo_fix` 里的更新统一加 `DEBIAN_FRONTEND=noninteractive` 与 `-o Dpkg::Options::="--force-confold"`，不再卡 dpkg 的 conffile 交互框。
   - **前置检查拿唤醒锁**：`preflight` 在 Termux 下自动 `termux-wake-lock`，缺 `termux-tools` 时给出明确警告。
   - **自检 / 体检 / 使用教程三处同步**：`--check` 新增 Termux 专项段（Android 版本、PREFIX、唤醒锁、存储权限、ss、保活建议）；`doctor` 多一行 Termux 状态；`使用教程.txt` 服务化改为菜单 2 + 菜单 8 并附保活说明。
+  - **一键命令改为单链**：README 顶部主推 `bash <(curl -fsSL https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh)`，国内网络不用挂代理、不用换链接；raw 直连与五镜像入口收进折叠备用区。
 
 - **v8.3.2** Termux 上镜像入口写盘失败的修正：
   - README 的「五镜像入口」原先落盘到 `/tmp/hzab.sh`，而 Termux / ZeroTermux 的根目录没有可写的 `/tmp`，于是每个源都 `curl: (23) Failure writing output to destination`，最后 `bash: /tmp/hzab.sh: No such file or directory`。
