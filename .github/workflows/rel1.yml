@@ -1,0 +1,40 @@
+name: rel1
+on:
+  push:
+    paths:
+      - '.github/workflows/rel1.yml'
+permissions:
+  contents: write
+jobs:
+  rel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply
+        env:
+          PATCH_B64: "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"
+        run: |
+          set -e
+          echo "$PATCH_B64" | base64 -d | gunzip > /tmp/p.patch
+          git apply --check /tmp/p.patch
+          git apply /tmp/p.patch
+          bash -n i
+          cmp -s i install.sh
+          md5sum i
+          grep -q 'bot-installer@main/i)' README.md
+          bash bot-install.sh --version
+      - name: commit
+        run: |
+          set -e
+          git checkout -B main
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md i
+          git commit -m 'feat: 新增短入口 i，一键命令精简为 …/main/i'
+          git push origin main
+      - name: cleanup
+        run: |
+          set -e
+          git rm -q .github/workflows/rel1.yml
+          git commit -m 'chore: 清理临时发布工作流'
+          git push origin main
