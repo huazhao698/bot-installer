@@ -1,6 +1,6 @@
 # bot-installer · QQ Bot 全平台安装管理器
 
-**v8.4.0**（BUILD 20261226a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
+**v8.5.0**（BUILD 20261230a）· 一条命令，把 QQ Bot 和协议端在**手机 / 电脑 / 服务器**上装好、配好、跑起来。
 
 支持平台：**Android(Termux / ZeroTermux) · Linux(Debian / Ubuntu / CentOS / Fedora / RHEL / Arch / Alpine / openSUSE) · macOS · Windows(MSYS2) · WSL · Docker 容器内**
 
@@ -8,7 +8,7 @@
 bash <(curl -fsSL https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/i)
 ```
 
-> **这一条就是全部**：手机（Termux / ZeroTermux）、电脑、服务器通用，国内网络不用挂代理、不用换链接。`i` 是仓库里 `install.sh` 的同内容短路径别名（同一个引导脚本，只是文件名更短好敲），经 jsDelivr CDN 直出；装到本机后，后续拉取主脚本和更新由脚本内部自动多源轮询（raw → gh-proxy → jsDelivr），全失败才报错。
+> **这一条就是全部**：手机（Termux / ZeroTermux）、电脑、服务器通用，国内网络不用挂代理、不用换链接。`i` 是仓库里 `install.sh` 的同内容短路径别名（同一个引导脚本，只是文件名更短好敲），经 jsDelivr CDN 直出；装到本机后，后续拉取主脚本和更新由脚本内部自动多源轮询（raw → gh-proxy → ghproxy.mihomo.me → jsDelivr），全失败才报错；也可用 `hzab --config gh_mirror <镜像>` 固定优先源。
 >
 > 等价写法（路径更长，效果完全一样）：`bash <(curl -fsSL https://cdn.jsdelivr.net/gh/huazhao698/bot-installer@main/install.sh)`。
 >
@@ -59,13 +59,14 @@ hzab
 ```
 1~10  选 Bot（已装标 [已安装]，选中直接进启停菜单）
 p     协议端管理：go-cqhttp / Lagrange / NapCat / Milky / Satori / 微信 / stdin 调试 + 链路自检
+m     设置与备份：镜像源 / npm·pip 源 / 崩溃自动重启 / 备份恢复
 l     查看清单（类型、目录、说明）
 u     刷新清单
 c     环境自检（系统、包管理、服务、Node 版本、关键命令）
 0     退出
 ```
 
-Bot 启停菜单：`1` 前台启动 · `2` 后台启动 · `3` 更新代码与依赖 · `4` 看运行输出 · `5` 协议端 · `6` 看启动脚本 · `7` 看教程 · `8` 装成 systemd 服务 · `9` 重新安装 · `d` 删除。
+Bot 启停菜单：`1` 前台启动 · `2` 后台启动 · `3` 更新代码与依赖 · `4` 看运行输出 · `5` 协议端 · `6` 看启动脚本 · `7` 看教程 · `8` 装成 systemd 服务 · `s` 实时状态 · `b` 备份这个 Bot · `9` 重新安装 · `d` 删除。
 
 **2. 一条命令直接装（全自动确认）**
 
@@ -86,6 +87,10 @@ bash bot-install.sh --verify       # 逐个探测清单里的下载地址是否�
 bash bot-install.sh --update       # 只刷新清单
 bash bot-install.sh --self-update  # 更新脚本自身（五源 + md5/语法校验，不降级）
 bash bot-install.sh --uninstall 8  # 删掉某个 Bot（含目录），支持编号或名称
+bash bot-install.sh --backup 1     # 备份某个 Bot（--backup all 备份全部已安装的）
+bash bot-install.sh --backups      # 查看备份列表
+bash bot-install.sh --restore 1    # 从最近备份恢复（也支持指定备份文件名）
+bash bot-install.sh --config       # 查看持久化设置；--config <键> <值> 修改
 bash bot-install.sh --version
 bash bot-install.sh --help
 ```
@@ -138,7 +143,7 @@ bash bot-install.sh --help
 
 ```
 ~/TRSS-Yunzai/
-├── run.sh           实际启动命令（服务调用它，Yunzai 系带 redis 守卫）
+├── run.sh           实际启动命令（服务调用它，Yunzai 系带 redis 守卫，自带崩溃自动重启看门狗）
 ├── start.sh         给人用的入口：跑完不关窗口，退出码会显示出来
 └── 使用教程.txt     按你当前系统渲染的分步教程
 ```
@@ -154,7 +159,10 @@ bash bot-install.sh --help
 - **依赖自动装**：git / node / pnpm / python / go / redis / unzip / tar，按平台映射包名（含 Termux、MSYS2 的 `mingw-w64-*`）
 - **Node 版本兜底**：系统源只给 10/12（CentOS 7、Debian 11）时，自动下载官方 LTS 到 `~/.local/node` 并写进启动脚本 PATH
 - **redis 硬依赖**：Yunzai 系没 redis 会 `spawn redis-server ENOENT` 后直接退出；脚本负责装好、拉起，并在 `run.sh` 里留守卫
-- **镜像回退**：pnpm 失败切 `registry.npmmirror.com`，pip 失败切清华源，GitHub 直连失败切 ghproxy
+- **镜像回退**：pnpm 失败切 `registry.npmmirror.com`，pip 失败切清华源，GitHub 直连失败依次切 gh-proxy.com、ghproxy.mihomo.me、jsDelivr；也可在设置里固定优先源或填自定义模板
+- **崩溃自动重启（看门狗）**：`run.sh` 里 `while` 守护 Bot 进程，异常退出后按 3s→6s→…→60s 退避自动拉起（连跑 30 秒以上重新从 3s 计），`hzab stop` / Ctrl+C 会先落 `.stop` 标记正常退出、不再误重启；可用 `hzab --config auto_restart 0` 关闭（每次启停即时生效，无需重装）
+- **一键备份 / 恢复**：`--backup` 把 Bot 目录打包到 `~/.bots/backups/`（自动跳过 `node_modules`、`.venv`、`venv`、`__pycache__`、日志），默认每个 Bot 保留最近 5 份；`--restore` 先停进程、校验归档路径安全（拒绝绝对路径 / `..` / 多顶层目录）、解压后原子替换，失败自动回滚旧目录，原来在跑的会重新拉起
+- **持久化设置**：`~/.bots/settings.conf` 保存 `gh_mirror`、`npm_registry`、`pip_index`、`auto_restart`、`keep_backups`，`hzab config` 或菜单 `m` 随时改，下载 / 装依赖 / 启停立即生效
 - **资产按平台挑**：go-cqhttp 9 种、Lagrange 6 种；标签对不上就**明确报错**，绝不乱装别的架构
 - **pnpm 只走 npm**：`npm i -g pnpm`，从不用系统包管理器装（Arch 源里的 pnpm 只有 x86_64，Termux 会报“无效的软件包架构”）
 - **Lagrange 解压整理**：包内嵌 `bin/Release/net9.0/.../publish/`，脚本把可执行文件那层平铺到目录顶层，避免找不到 `appsettings.json`
@@ -238,6 +246,8 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 | `BOTM_CMD_PATH=` | 命令落地目录（默认按平台自动判定） |
 | `BOTM_CMD_ALIASES=` | 额外命令别名（空格分隔，默认 `<主命令> botm`） |
 | `BOTM_EXTRA_URLS=` | 追加自建镜像地址（逗号分隔，`__P__` 占位符替换为仓库内相对路径） |
+| `BOTM_SETTINGS=` | 覆盖持久化设置文件路径（默认 `$BOTM_BASE/settings.conf`） |
+| `BOTM_NO_WATCHDOG=1` | 临时禁用本次 `run.sh` 的崩溃自动重启（不影响 settings.conf 里的开关） |
 | `BOTM_MIN_SIZE=` | 下载产物最小体积（字节，默认 1024）；小于该值或返回 HTML 错误页直接判失败 |
 | `BOTM_SERVICE=` | 强制服务类型，如 `BOTM_SERVICE=systemd` |
 | `UNITDIR=` | 覆盖 systemd 单元目录（默认 `/etc/systemd/system`） |
@@ -272,6 +282,12 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 **Q：怎么彻底删掉某个 Bot？**
 `hzab --uninstall 8`（编号或名称都行），或启停菜单里按 `d`。只删它自己的目录，不动 `~/.bots` 里的日志和其他 Bot。
 
+**Q：Bot 半夜崩了怎么办？**
+默认已开崩溃自动重启：`run.sh` 会按退避间隔自动拉起进程，日志（`~/.bots/<目录>.out`）里会看到 `[守护] 进程退出（退出码 …）`。想关掉：`hzab --config auto_restart 0`；想临时停掉且不触发重启：正常用 `hzab stop <编号>` 或前台 Ctrl+C。
+
+**Q：升级 / 重装前想留个后路？**
+`hzab --backup <编号|名称>`（或启停菜单 `b`）打包到 `~/.bots/backups/`；出问题用 `hzab --restore <编号|名称|备份文件名>` 回滚，菜单 `m` → `7` 也能选份恢复。备份不包含可重装的依赖目录，体积很小。
+
 **Q：脚本哪天会不会失效？**
 本体在 `~/.bots/installer.sh`，离线可用；Bot 地址在 `bots.conf`，作者换地址只改清单，脚本不用重发。仓库和清单都在你自己的 GitHub 账号下。
 
@@ -283,7 +299,7 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 |---|---|
 | `install.sh` | 引导脚本：多源取 `version` 选最新版 → 按 md5 校验主脚本 → 执行（不用 `curl \| bash`，避免吃 stdin） |
 | `i` | `install.sh` 的同内容短路径别名，供一键命令使用（`…@main/i`） |
-| `bot-install.sh` | 主脚本，全部逻辑（约 3900 行纯 bash，`shellcheck -S warning` 零告警） |
+| `bot-install.sh` | 主脚本，全部逻辑（约 4700 行纯 bash，`shellcheck -S warning` 零告警） |
 | `bots.conf` | Bot 清单，运行时实时拉取 |
 | `version` | 版本单一真源：`version=` 与 `md5=`，自更新和入口脚本都拿它比对 |
 | `bot-install-termux.sh` | 兼容转发壳，老链接仍可用 |
@@ -305,6 +321,13 @@ id|名称|类型|目录|仓库地址(多个用 ; 分隔，按顺序回退)|二�
 ---
 
 ## 版本记录
+
+- **v8.5.0** 对标 TRSS 脚本补齐运维能力：
+  - **持久化设置与可选镜像源**：新增 `~/.bots/settings.conf` 与 `hzab --config [键 值]`；`gh_mirror` 支持 `auto` / `direct` / `ghproxy` / `mihomo` / `jsdelivr` / `gcore` / `fastly` 或自定义模板（`__P__` 占位），选中的源排在 `repo_urls()` 首位；`npm_registry`、`pip_index` 覆盖 pnpm / pip 安装与更新时的包源；`auto_restart`、`keep_backups` 控制看门狗与备份份数。
+  - **镜像池实测更新**：新增实测可用的 `ghproxy.mihomo.me`，移除已失效的 ghproxy.net / ghfast.top / github.moeyy.xyz / gh.wuliya.xin / abskoop；`dl()` 按「直连 → gh-proxy → mihomo → jsDelivr」依次回退，克隆镜像也跟随所选前缀（带 `__P__` 的文件模板不会误用于 clone）。
+  - **崩溃自动重启看门狗**：生成的 `run.sh` 内置守护循环，异常退出按 3s 起步翻倍至 60s 退避重启，稳定运行 ≥30s 后重新计；信号捕获 + `.stop` 标记保证 `hzab stop` / Ctrl+C 正常停止不复活；`auto_restart=0` 或 `BOTM_NO_WATCHDOG=1` 退回原「直接执行」行为。
+  - **一键备份 / 恢复**：`--backup [all|编号|名称]`、`--backups`、`--restore <文件|编号|名称>` 与菜单 `m` 设置中心的备份 / 恢复入口；备份自动排除依赖目录与日志，按 `keep_backups` 裁剪旧份；恢复前校验归档不含绝对路径 / `..` / 多顶层目录，先停进程、原子替换、失败回滚，并在原先运行时自动重新拉起。
+  - **菜单整合**：主菜单新增 `m 设置与备份`（镜像源、自动重启开关、npm/PyPI 源、备份保留数、立即备份、列表恢复），Bot 启停菜单新增 `b` 备份此 Bot；`--help` 补齐新子命令。
 
 - **v8.4.0** Termux / ZeroTermux 专项适配：
   - **免 ss / lsof 的端口反查**：读 `/proc/net/tcp`、`/proc/net/tcp6` 找 LISTEN inode，再按 `/proc/*/fd` 反查 PID；`pid_by_port` 在 `ss`、`lsof` 都拿不到结果时自动退回它，Termux 默认没装 iproute2 也能停 Bot、看占用。

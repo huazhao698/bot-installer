@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #============================================================
-#  Bot 安装管理器  v8.2.0  ·  全平台
+#  Bot 安装管理器  v8.5.0  ·  全平台
 #  Android(Termux/ZeroTermux) / Linux(Debian·Ubuntu·CentOS·Arch·Alpine·openSUSE)
 #  macOS(brew) / Windows(MSYS2) / WSL  ·  Docker 内可用
 #  多 Bot 安装 + 多端协议接入 + 服务器 systemd 守护
@@ -24,8 +24,8 @@
 #  装好后任意目录敲 hzab 即可回到这个菜单（启动/停止/看教程）
 #============================================================
 NAME="Bot 安装管理器"
-VERSION="8.4.0"
-BUILD="20261226a"
+VERSION="8.5.0"
+BUILD="20261230a"
 SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 # 安装目录 / 命令名 / 命令目录均可环境变量覆盖，多开并存时互不冲突：
@@ -43,6 +43,13 @@ DRYRUN="${DRYRUN:-0}"
 # AUTO=1：非交互模式（--install 时），所有确认自动通过
 AUTO="${BOTM_AUTO:-0}"
 export PATH="$HOME/.local/bin:$PATH"
+# 持久化设置文件（hzab config 读写）：镜像源 / 包源 / 崩溃自动重启 / 备份保留份数
+SETTINGS="${BOTM_SETTINGS:-$BASE/settings.conf}"
+CFG_GH_MIRROR="auto"
+CFG_NPM_REGISTRY=""
+CFG_PIP_INDEX=""
+CFG_AUTO_RESTART="1"
+CFG_KEEP_BACKUPS="5"
 
 #------------------------------------------------------------
 #  配色：256 色高亮（暗底终端按"提亮"取色），浅底终端自动换深色系
@@ -95,6 +102,70 @@ disp(){
     *) printf '%s' "$1" ;;
   esac
 }
+
+#------------------------------------------------------------
+#  持久化设置：$BASE/settings.conf
+#  gh_mirror / npm_registry / pip_index / auto_restart / keep_backups
+#------------------------------------------------------------
+load_settings(){
+  CFG_GH_MIRROR="auto"; CFG_NPM_REGISTRY=""; CFG_PIP_INDEX=""; CFG_AUTO_RESTART="1"; CFG_KEEP_BACKUPS="5"
+  [ -f "$SETTINGS" ] || return 0
+  local k v
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    case "$k" in
+      gh_mirror)
+        case "$v" in
+          auto|direct|ghproxy|mihomo|jsdelivr|gcore|fastly|http://*|https://*) CFG_GH_MIRROR="$v" ;;
+        esac ;;
+      npm_registry) case "$v" in ''|http://*|https://*) CFG_NPM_REGISTRY="$v" ;; esac ;;
+      pip_index)    case "$v" in ''|http://*|https://*) CFG_PIP_INDEX="$v" ;; esac ;;
+      auto_restart) case "$v" in 0|1) CFG_AUTO_RESTART="$v" ;; esac ;;
+      keep_backups) case "$v" in [1-9]|[1-9][0-9]) CFG_KEEP_BACKUPS="$v" ;; esac ;;
+    esac
+  done < "$SETTINGS"
+  return 0
+}
+
+settings_save(){
+  mkdir -p "$BASE" 2>/dev/null
+  {
+    printf '# bot-installer 持久化设置（用 hzab config <键> <值> 修改）\n'
+    printf 'gh_mirror=%s\n' "$CFG_GH_MIRROR"
+    printf 'npm_registry=%s\n' "$CFG_NPM_REGISTRY"
+    printf 'pip_index=%s\n' "$CFG_PIP_INDEX"
+    printf 'auto_restart=%s\n' "$CFG_AUTO_RESTART"
+    printf 'keep_backups=%s\n' "$CFG_KEEP_BACKUPS"
+  } > "$SETTINGS"
+}
+
+# 镜像键 → 仓库内某个文件的完整地址（自定义键按模板替换 __P__）
+gh_mirror_url(){
+  local k="$1" p="$2" t
+  case "$k" in
+    direct)   printf 'https://raw.githubusercontent.com/%s/main/%s' "$GH_REPO" "$p" ;;
+    ghproxy)  printf 'https://gh-proxy.com/https://raw.githubusercontent.com/%s/main/%s' "$GH_REPO" "$p" ;;
+    mihomo)   printf 'https://ghproxy.mihomo.me/https://raw.githubusercontent.com/%s/main/%s' "$GH_REPO" "$p" ;;
+    jsdelivr) printf 'https://cdn.jsdelivr.net/gh/%s@main/%s' "$GH_REPO" "$p" ;;
+    gcore)    printf 'https://gcore.jsdelivr.net/gh/%s@main/%s' "$GH_REPO" "$p" ;;
+    fastly)   printf 'https://fastly.jsdelivr.net/gh/%s@main/%s' "$GH_REPO" "$p" ;;
+    *)        t="$k"; printf '%s' "${t//__P__/$p}" ;;
+  esac
+}
+
+mirror_label(){
+  case "$1" in
+    auto)     printf '自动（直连→gh-proxy→mihomo→jsDelivr 依次回退）' ;;
+    direct)   printf '直连 raw.githubusercontent.com' ;;
+    ghproxy)  printf 'gh-proxy.com 优先' ;;
+    mihomo)   printf 'ghproxy.mihomo.me 优先' ;;
+    jsdelivr) printf 'jsDelivr cdn 优先' ;;
+    gcore)    printf 'jsDelivr gcore 优先' ;;
+    fastly)   printf 'jsDelivr fastly 优先' ;;
+    *)        printf '自定义：%s' "$1" ;;
+  esac
+}
+
+load_settings
 
 trim_log(){
   [ -f "$LOG" ] || return 0
@@ -398,6 +469,8 @@ svc_stop(){
     return 1
   fi
   printf '%s  正在停止 %s（PID %s）…%s\n' "$D" "$dr" "$pid" "$O" >&2
+  # 先落 .stop 标记，通知看门狗这次是人为停止，不要再把进程拉起来
+  : > "$HOME/$dr/.stop" 2>/dev/null
   _kill_tree "$pid"
   for i in 1 2 3 4 5 6; do
     sleep 1
@@ -482,6 +555,7 @@ svc_start(){
 # Termux 精简系统或没装 util-linux 时没有 setsid，退回 nohup + &，同样不受 SIGHUP 影响
 svc_launch(){
   local dr="$1"
+  rm -f "$HOME/$dr/.stop" 2>/dev/null
   if command -v setsid >/dev/null 2>&1; then
     # 整段整体后台化：父 shell 立刻返回，子进程换新会话继续跑，关终端也不受影响
     ( cd "$HOME/$dr" && exec setsid bash "$HOME/$dr/run.sh" \
@@ -1431,13 +1505,22 @@ DEFAULT_BOTS=(
 # 仓库内相对路径 → 候选下载地址（直连 raw → gh-proxy → jsDelivr 三节点）
 # 额外自建镜像用 BOTM_EXTRA_URLS 追加（逗号分隔，__P__ 占位符替换为相对路径）
 repo_urls(){
-  local p="$1" x
-  printf '%s\n' \
-    "https://raw.githubusercontent.com/$GH_REPO/main/$p" \
-    "https://gh-proxy.com/https://raw.githubusercontent.com/$GH_REPO/main/$p" \
-    "https://cdn.jsdelivr.net/gh/$GH_REPO@main/$p" \
-    "https://gcore.jsdelivr.net/gh/$GH_REPO@main/$p" \
-    "https://fastly.jsdelivr.net/gh/$GH_REPO@main/$p"
+  local p="$1" x first=""
+  # 用户在 settings.conf 里指定了镜像源：先走它，再按默认顺序兜底
+  if [ "$CFG_GH_MIRROR" != auto ]; then
+    first=$(gh_mirror_url "$CFG_GH_MIRROR" "$p")
+    [ -n "$first" ] && printf '%s\n' "$first"
+  fi
+  while IFS= read -r x; do
+    [ -n "$x" ] && [ "$x" != "$first" ] && printf '%s\n' "$x"
+  done <<EOF
+https://raw.githubusercontent.com/$GH_REPO/main/$p
+https://gh-proxy.com/https://raw.githubusercontent.com/$GH_REPO/main/$p
+https://ghproxy.mihomo.me/https://raw.githubusercontent.com/$GH_REPO/main/$p
+https://cdn.jsdelivr.net/gh/$GH_REPO@main/$p
+https://gcore.jsdelivr.net/gh/$GH_REPO@main/$p
+https://fastly.jsdelivr.net/gh/$GH_REPO@main/$p
+EOF
   local IFS=,
   for x in ${BOTM_EXTRA_URLS:-}; do
     x="${x#"${x%%[![:space:]]*}"}"   # 去前导空白
@@ -1606,9 +1689,16 @@ cn_pref(){ [ "$OS" = termux ] || [ "${BOTM_CN:-0}" = 1 ]; }
 # 并且默认走 HTTP/1.1（部分代理下 HTTP/2 会中途断流）
 # github 地址改写成加速前缀（gh-proxy 支持 git clone；Termux 直连 github 常被重置）
 mirror_clone_url(){
-  local u="$1"
+  local u="$1" base="https://gh-proxy.com/"
+  # 设置里选了支持 git clone 的加速前缀就优先用它
+  case "$CFG_GH_MIRROR" in
+    mihomo) base="https://ghproxy.mihomo.me/" ;;
+    http://*|https://*)
+      # 带 __P__ 的是文件模板，不能当克隆前缀；只有纯前缀式自定义镜像才用于 git clone
+      case "$CFG_GH_MIRROR" in *__P__*) ;; *) base="$CFG_GH_MIRROR" ;; esac ;;
+  esac
   case "$u" in
-    https://github.com/*) printf 'https://gh-proxy.com/%s' "$u" ;;
+    https://github.com/*) printf '%s%s' "$base" "$u" ;;
     *) printf '' ;;
   esac
 }
@@ -1672,9 +1762,17 @@ dl(){
     https://github.com/*|https://raw.githubusercontent.com/*) ;;
     *) rm -f "$dest"; return 1 ;;
   esac
-  # 实测 ghproxy.net / ghfast.top / gitmirror 全家已挂，只留 gh-proxy.com
-  warn "直连失败，走镜像重试：gh-proxy.com"
-  if _dl_one "https://gh-proxy.com/$src"; then return 0; fi
+  # 加速镜像按顺序试：用户指定的优先，其次 gh-proxy.com / ghproxy.mihomo.me
+  # （实测 ghproxy.net / ghfast.top / github.moeyy.xyz / gh.wuliya.xin / abskoop 已挂或 503，不放进来）
+  case "$CFG_GH_MIRROR" in
+    mihomo) local gp1="https://ghproxy.mihomo.me/" gp2="https://gh-proxy.com/" ;;
+    *)      local gp1="https://gh-proxy.com/" gp2="https://ghproxy.mihomo.me/" ;;
+  esac
+  local gp
+  for gp in "$gp1" "$gp2"; do
+    warn "直连失败，走镜像重试：${gp#https://}"
+    if _dl_one "${gp}$src"; then return 0; fi
+  done
   # 再兜一层 jsDelivr：raw 地址可以改写成 CDN 形式，国内多能直连
   case "$src" in
     https://raw.githubusercontent.com/*/*/*/*)
@@ -1805,7 +1903,7 @@ ensure_redis(){
 #  依赖安装：失败自动换国内镜像
 #------------------------------------------------------------
 pnpm_install(){
-  local dir="$1" out rc
+  local dir="$1" out rc reg="${CFG_NPM_REGISTRY:-https://registry.npmmirror.com}"
   if [ "$DRYRUN" = 1 ]; then
     printf '%s   [模拟] cd %s && pnpm i%s\n' "$D" "$dir" "$O" >&2; return 0
   fi
@@ -1829,15 +1927,15 @@ pnpm_install(){
     }
     if cn_pref; then
       # 国内直连 registry.npmjs.org 常常几十 KB/s，先镜像能省掉一大半等待
-      echo "  · 国内网络：优先 registry.npmmirror.com" | tee -a "$LOG"
-      _pnpm_try i --registry=https://registry.npmmirror.com && exit 0
+      echo "  · 国内网络：优先 npm 镜像 $reg" | tee -a "$LOG"
+      _pnpm_try i --registry="$reg" && exit 0
       echo "  ! 镜像失败，退回默认源重试" | tee -a "$LOG"
       _pnpm_try i
       exit $?
     fi
     _pnpm_try i && exit 0
-    echo "  ! 默认源失败，切 registry.npmmirror.com 重试" | tee -a "$LOG"
-    _pnpm_try i --registry=https://registry.npmmirror.com
+    echo "  ! 默认源失败，切 npm 镜像 $reg 重试" | tee -a "$LOG"
+    _pnpm_try i --registry="$reg"
     exit $? )
 }
 
@@ -1848,9 +1946,9 @@ py_pip(){
   fi
   ( cd "$dir" || exit 1
     _PIPOPT="--timeout 15 --retries 2"
-    _TUNA="https://pypi.tuna.tsinghua.edu.cn/simple"
+    _TUNA="${CFG_PIP_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
     if cn_pref; then
-      echo "  · 国内网络：优先清华 PyPI 镜像" | tee -a "$LOG"
+      echo "  · 国内网络：优先 PyPI 镜像 $_TUNA" | tee -a "$LOG"
       .venv/bin/pip install $_PIPOPT -i "$_TUNA" "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
       .venv/bin/pip install $_PIPOPT "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] && exit 0
     else
@@ -1968,36 +2066,93 @@ bash_shebang(){
 
 write_start(){
   local dir="$HOME/$1" cmd="$2" need_redis="${3:-}" repo="${4:-}" pre="${NODE_PREFIX_LINE:-}"
+  local reg="${CFG_NPM_REGISTRY:-${NPM_REGISTRY:-}}"
   [ "$DRYRUN" = 1 ] && { printf '%s   [模拟] 写 start.sh：%s%s\n' "$D" "$cmd" "$O" >&2; return 0; }
   {
     bash_shebang
-    # shellcheck disable=SC2016  # 这段是写进 start.sh 的原文，$0 要保留到目标脚本里再展开
-    printf 'cd "$(dirname "$0")" || exit 1\n'
-    # 记下自己的 PID，方便 hzab status / stop 精确找到进程（exec 换名后也找得到）
-    # shellcheck disable=SC2016
-    printf 'echo $$ > "$(dirname "$0")/.run.pid"\n'
+    cat <<'EOW'
+cd "$(dirname "$0")" || exit 1
+# 记下自己的 PID，方便 hzab status / stop 精确找到进程
+echo $$ > "$(dirname "$0")/.run.pid"
+# 清掉上一轮 stop 留下的标记，允许本轮守护在崩溃时重启
+rm -f .stop
+EOW
     [ -n "$pre" ] && printf '%s\n' "$pre"
     # 自愈：代码目录被删/拉取中断/依赖被清时，启动前自己补回来，不用重新装一遍
     if [ -n "$repo" ]; then
-      printf 'if [ ! -e package.json ] && [ ! -e bot.py ] && [ ! -e main.go ] && [ ! -e go.mod ]; then\n'
-      printf '  echo "代码目录不完整，自动重新拉取…"\n'
-      printf '  git clone --depth 1 %s . || { echo "拉取失败，检查网络后重跑本脚本"; exit 1; }\n' "$repo"
-      printf 'fi\n'
+      cat <<EOW
+if [ ! -e package.json ] && [ ! -e bot.py ] && [ ! -e main.go ] && [ ! -e go.mod ]; then
+  echo "代码目录不完整，自动重新拉取…"
+  git clone --depth 1 $repo . || { echo "拉取失败，检查网络后重跑本脚本"; exit 1; }
+fi
+EOW
       case "$cmd" in
         *pnpm*|*node\ .*|*node\ *)
-          printf 'if [ ! -d node_modules ]; then\n'
-          printf '  echo "依赖缺失，自动安装（几分钟）…"\n'
-          printf '  pnpm i%s || { echo "依赖安装失败"; exit 1; }\n' \
-                 "${NPM_REGISTRY:+ --registry=$NPM_REGISTRY}"
-          printf 'fi\n' ;;
+          cat <<EOW
+if [ ! -d node_modules ]; then
+  echo "依赖缺失，自动安装（几分钟）…"
+  pnpm i${reg:+ --registry=$reg} || { echo "依赖安装失败"; exit 1; }
+fi
+EOW
+          ;;
       esac
     fi
     if [ "$need_redis" = redis ]; then
-      printf '# 每次启动前确保 redis 在跑（Yunzai 系没有 redis 会直接退出）\n'
-      printf 'if command -v redis-server >/dev/null 2>&1; then\n'
-      printf '  redis-cli ping >/dev/null 2>&1 || redis-server --daemonize yes --port 6379 >/dev/null 2>&1\n'
-      printf 'fi\n'
+      cat <<'EOW'
+# 每次启动前确保 redis 在跑（Yunzai 系没有 redis 会直接退出）
+if command -v redis-server >/dev/null 2>&1; then
+  redis-cli ping >/dev/null 2>&1 || redis-server --daemonize yes --port 6379 >/dev/null 2>&1
+fi
+EOW
     fi
+    printf "BOTM_SETTINGS='%s'\n" "$SETTINGS"
+    cat <<'EOW'
+# 崩溃自动重启（看门狗）：settings.conf 里 auto_restart=1 时生效（默认开）
+_ar=1
+if [ -f "$BOTM_SETTINGS" ]; then
+  _ar=$(sed -n 's/^auto_restart=//p' "$BOTM_SETTINGS" 2>/dev/null | head -n1)
+  [ -n "$_ar" ] || _ar=1
+fi
+if [ "$_ar" = 1 ] && [ "${BOTM_NO_WATCHDOG:-0}" != 1 ]; then
+  _child=""
+  _delay=3
+  _killchild(){
+    local c
+    if command -v pgrep >/dev/null 2>&1; then
+      for c in $(pgrep -P "$1" 2>/dev/null); do _killchild "$c"; done
+    fi
+    kill "$1" 2>/dev/null
+  }
+  _stopnow(){
+    : > .stop
+    [ -n "$_child" ] && _killchild "$_child"
+  }
+  trap '_stopnow; exit 130' INT TERM
+  while :; do
+    _t0=$(date +%s 2>/dev/null || echo 0)
+EOW
+    printf '    %s &\n' "$cmd"
+    cat <<'EOW'
+    _child=$!
+    wait "$_child"
+    _rc=$?
+    _child=""
+    if [ -f .stop ]; then rm -f .stop; break; fi
+    _t1=$(date +%s 2>/dev/null || echo 0)
+    if [ $((_t1 - _t0)) -ge 30 ]; then _delay=3; fi
+    echo "[守护] 进程退出（退出码 $_rc），${_delay} 秒后自动重启；要停就按 Ctrl+C 或 hzab stop"
+    sleep "$_delay" &
+    _child=$!
+    wait "$_child" 2>/dev/null
+    _child=""
+    if [ -f .stop ]; then rm -f .stop; break; fi
+    _delay=$((_delay * 2))
+    [ "$_delay" -gt 60 ] && _delay=60
+  done
+  echo "[守护] 已收到停止信号，不再自动重启"
+  exit "${_rc:-0}"
+fi
+EOW
     printf '%s\n' "$cmd"
   } > "$dir/run.sh"
   chmod +x "$dir/run.sh" 2>/dev/null
@@ -3024,6 +3179,7 @@ bot_menu(){
       7 "查看使用教程" \
       8 "$svc_item" \
       s "实时状态（进程 / 端口 / 内存 / 最后输出）" \
+      b "备份这个 Bot（配置 / 数据打包）" \
       9 "重新安装（拉最新代码、重装依赖）" \
       d "删除这个 Bot" \
       0 "返回上级") || return
@@ -3062,6 +3218,7 @@ bot_menu(){
            cls; tmux capture-pane -p -t bot -S -60; printf '\n%s按回车返回%s' "$Y" "$O"; read -r _
          else warn "暂无输出，可能还没启动过" ; fi ;;
       s|S) do_status "" "$2" ;;
+      b|B) if backup_bot "$2"; then msg "备份完成" "存放在 $(disp "$(bdir)")\n恢复：$CMDNAME --restore $2"; fi ;;
       5) proto_menu ;;
       6) if [ -f "$dir/start.sh" ]; then cls; cat "$dir/start.sh"; printf '\n%s按回车返回%s' "$Y" "$O"; read -r _
          else warn "还没有 start.sh"; fi ;;
@@ -3686,10 +3843,12 @@ do_update(){
       step_deps "更新依赖" pnpm_install "$dir" || rc=$? ;;
     py)
       if [ -x "$dir/.venv/bin/pip" ]; then
+        _pippo=()
+        [ -n "$CFG_PIP_INDEX" ] && _pippo=(-i "$CFG_PIP_INDEX")
         if [ -f "$dir/requirements.txt" ]; then
-          step_deps "更新依赖" "$dir/.venv/bin/pip" install -r "$dir/requirements.txt" || rc=$?
+          step_deps "更新依赖" "$dir/.venv/bin/pip" install "${_pippo[@]}" -r "$dir/requirements.txt" || rc=$?
         else
-          step_deps "更新依赖" "$dir/.venv/bin/pip" install -e "$dir" || rc=$?
+          step_deps "更新依赖" "$dir/.venv/bin/pip" install "${_pippo[@]}" -e "$dir" || rc=$?
         fi
       fi ;;
     go)
@@ -3929,6 +4088,200 @@ do_verify(){
 }
 
 #------------------------------------------------------------
+#  备份 / 恢复：打包 Bot 目录（不含依赖目录），可回滚
+#------------------------------------------------------------
+bdir(){ printf '%s/backups' "$BASE"; }
+
+prune_backups(){
+  local dr="$1" keep="${CFG_KEEP_BACKUPS:-5}" n=0 f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$((n+1))
+    [ "$n" -gt "$keep" ] && rm -f "$f" 2>/dev/null
+  done < <(ls -1t "$(bdir)/$dr"-*.tar.gz 2>/dev/null)
+  return 0
+}
+
+backup_bot(){
+  local dir="$1" b tag f sz
+  [ -d "$HOME/$dir" ] || { warn "没有安装：~/$dir"; return 1; }
+  if [ "$DRYRUN" = 1 ]; then
+    printf '%s   [模拟] 备份 ~/%s → %s/%s-时间.tar.gz%s\n' "$D" "$dir" "$(bdir)" "$dir" "$O" >&2
+    return 0
+  fi
+  b=$(bdir)
+  mkdir -p "$b" || { warn "建不了备份目录：$b"; return 1; }
+  tag=$(date +%Y%m%d-%H%M%S 2>/dev/null || date +%s)
+  f="$b/$dir-$tag.tar.gz"
+  say "备份 ~/$dir（自动跳过 node_modules / .venv 等依赖目录）"
+  if ! tar -czf "$f" -C "$HOME" \
+        --exclude="$dir/node_modules" --exclude="$dir/.venv" --exclude="$dir/venv" \
+        --exclude="$dir/__pycache__" --exclude="$dir/.run.pid" --exclude="$dir/.stop" \
+        --exclude="$dir/*.log" "$dir" 2>>"$LOG" || ! tar -tzf "$f" >/dev/null 2>&1; then
+    rm -f "$f" 2>/dev/null
+    warn "备份失败（详情见 $(disp "$LOG")）"
+    return 1
+  fi
+  sz=$(du -h "$f" 2>/dev/null | awk '{print $1}')
+  ok "已备份：$(disp "$f")（${sz:-?}）"
+  prune_backups "$dir"
+  return 0
+}
+
+restore_backup(){
+  local name="$1" b f top bad tmp old dr ran=0
+  b=$(bdir)
+  f="$name"
+  [ -f "$f" ] || f="$b/$(basename "$name")"
+  [ -f "$f" ] || { warn "找不到备份：$name（用 $CMDNAME backups 查看）"; return 1; }
+  tar -tzf "$f" >/dev/null 2>&1 || { warn "备份损坏或不是 tar.gz：$(basename "$f")"; return 1; }
+  bad=$(tar -tzf "$f" 2>/dev/null | grep -E '(^/|(^|/)\.\.(/|$))' | head -n1)
+  [ -n "$bad" ] && { warn "备份里含不安全路径（$bad），拒绝恢复"; return 1; }
+  top=$(tar -tzf "$f" 2>/dev/null | head -n1 | cut -d/ -f1)
+  [ -n "$top" ] || { warn "备份是空的，拒绝恢复"; return 1; }
+  if tar -tzf "$f" 2>/dev/null | cut -d/ -f1 | sort -u | grep -qvx "$top"; then
+    warn "备份包含多个顶层目录，拒绝恢复"
+    return 1
+  fi
+  safe_dir "$top" || { warn "顶层目录名不安全：$top，拒绝恢复"; return 1; }
+  dr="$top"
+  if [ "$DRYRUN" = 1 ]; then
+    printf '%s   [模拟] 停止并还原 ~/%s ← %s%s\n' "$D" "$dr" "$f" "$O" >&2
+    return 0
+  fi
+  if [ -n "$(bot_pid "$dr")" ]; then
+    ran=1
+    svc_stop "$dr" >/dev/null 2>&1 || true
+  fi
+  tmp="$BASE/.restore.$$"
+  old="$HOME/$dr.restore-old.$$"
+  rm -rf "$tmp" "$old"
+  mkdir -p "$tmp" || { warn "建不了临时目录：$tmp"; return 1; }
+  if ! tar -xzf "$f" -C "$tmp" 2>>"$LOG"; then
+    rm -rf "$tmp"
+    warn "解压失败（详情见 $(disp "$LOG")）"
+    return 1
+  fi
+  if [ -d "$HOME/$dr" ]; then
+    if ! mv "$HOME/$dr" "$old"; then
+      rm -rf "$tmp"
+      warn "挪开旧目录失败，未做任何改动"
+      return 1
+    fi
+  fi
+  if mv "$tmp/$dr" "$HOME/$dr"; then
+    rm -rf "$tmp" "$old"
+    ok "已恢复 ~/$dr（来自 $(basename "$f")）"
+    if [ "$ran" = 1 ]; then
+      if svc_start "$dr" >/dev/null 2>&1; then ok "原来在运行，已重新启动 $dr"
+      else warn "恢复成功但自动启动失败，手动 $CMDNAME start $dr"; fi
+    fi
+    return 0
+  fi
+  [ -d "$old" ] && mv "$old" "$HOME/$dr" 2>/dev/null
+  rm -rf "$tmp"
+  warn "恢复失败，已回滚到原目录"
+  return 1
+}
+
+# 备份列表 / 选择恢复（供菜单和命令行共用）
+backups_say(){
+  local b f n=0 d sz
+  b=$(bdir)
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$((n+1))
+    d=$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null || echo '时间未知')
+    sz=$(du -h "$f" 2>/dev/null | awk '{print $1}')
+    printf '%s%2d%s  %s  %s  %s\n' "$C" "$n" "$O" "$d" "${sz:-?}" "$(basename "$f")"
+  done < <(ls -1t "$b"/*.tar.gz 2>/dev/null)
+  [ "$n" -gt 0 ] || printf '%s  还没有备份。用 %s --backup <编号|名称> 创建。%s\n' "$D" "$CMDNAME" "$O"
+  return 0
+}
+
+settings_menu(){
+  local act v l dr f n=0 list=()
+  while true; do
+    act=$(menu "设置与备份" "配置文件：$(disp "$SETTINGS")" \
+      1 "GitHub 镜像源（当前：$(mirror_label "$CFG_GH_MIRROR")）" \
+      2 "崩溃自动重启守护（当前：$([ "$CFG_AUTO_RESTART" = 1 ] && echo 开 || echo 关)）" \
+      3 "npm 源（当前：${CFG_NPM_REGISTRY:-自动 / 国内 npmmirror}）" \
+      4 "PyPI 源（当前：${CFG_PIP_INDEX:-自动 / 国内清华}）" \
+      5 "备份保留数量（当前：$CFG_KEEP_BACKUPS 份）" \
+      6 "立即备份某个 Bot" \
+      7 "备份列表 / 恢复" \
+      0 "返回上级") || return
+    case "$act" in
+      0|"") return ;;
+      1) cls
+         printf '%s可选镜像：%s\n' "$W" "$O"
+         printf '  auto      自动回退（默认）\n  direct    直连 raw\n  ghproxy   gh-proxy.com\n  mihomo    ghproxy.mihomo.me\n  jsdelivr  cdn.jsdelivr.net\n  gcore     gcore.jsdelivr.net\n  fastly    fastly.jsdelivr.net\n'
+         printf '  自定义    任意模板，用 __P__ 代表文件路径，如 https://xxx/gh/huazhao698/bot-installer@main/__P__\n\n'
+         v=$(ask "镜像" "填镜像名或模板（当前：$CFG_GH_MIRROR；直接回车不修改）")
+         case "$v" in
+           '') ;;
+           auto|direct|ghproxy|mihomo|jsdelivr|gcore|fastly|http://*|https://*)
+             CFG_GH_MIRROR="$v"; settings_save && ok "已保存：gh_mirror=$v（下次下载立即生效）" ;;
+           *) warn "无效值，未修改" ;;
+         esac ;;
+      2)
+         if [ "$CFG_AUTO_RESTART" = 1 ]; then CFG_AUTO_RESTART=0; else CFG_AUTO_RESTART=1; fi
+         settings_save && ok "崩溃自动重启：$([ "$CFG_AUTO_RESTART" = 1 ] && echo 已开启 || echo 已关闭)" ;;
+      3)
+         v=$(ask "npm" "填 npm registry 地址（当前：${CFG_NPM_REGISTRY:-空，自动}；留空=恢复自动）")
+         case "$v" in
+           ''|http://*|https://*) CFG_NPM_REGISTRY="$v"; settings_save && ok "已保存：npm_registry=${v:-自动}" ;;
+           *) warn "需以 http:// 或 https:// 开头，未修改" ;;
+         esac ;;
+      4)
+         v=$(ask "pip" "填 PyPI simple 地址（当前：${CFG_PIP_INDEX:-空，自动}；留空=恢复自动）")
+         case "$v" in
+           ''|http://*|https://*) CFG_PIP_INDEX="$v"; settings_save && ok "已保存：pip_index=${v:-自动}" ;;
+           *) warn "需以 http:// 或 https:// 开头，未修改" ;;
+         esac ;;
+      5)
+         v=$(ask "备份" "每个 Bot 保留几份备份（1-99，当前 $CFG_KEEP_BACKUPS）")
+         case "$v" in
+           [1-9]|[1-9][0-9]) CFG_KEEP_BACKUPS="$v"; settings_save && ok "已保存：keep_backups=$v" ;;
+           '') ;;
+           *) warn "请输入 1-99，未修改" ;;
+         esac ;;
+      6) cls; do_list
+         v=$(ask "备份" "要备份的 Bot 编号或名称（填 all = 全部已安装）")
+         [ -n "$v" ] || continue
+         if [ "$v" = all ]; then
+           for l in "${BOTS[@]}"; do dr=$(f "$l" 4); [ -d "$HOME/$dr" ] && backup_bot "$dr"; done
+         elif l=$(resolve_bot "$v"); then
+           backup_bot "$(f "$l" 4)" || true
+         else
+           warn "清单里没有 $v"
+         fi ;;
+      7) cls
+         printf '%s备份列表（新的在前）：%s\n\n' "$W" "$O"
+         n=0; list=()
+         while IFS= read -r f; do
+           [ -n "$f" ] || continue
+           n=$((n+1)); list+=("$f")
+           printf '%s%2d%s  %s  %s  %s\n' "$C" "$n" "$O" "$(date -r "$f" '+%m-%d %H:%M' 2>/dev/null || echo '时间未知')" "$(du -h "$f" 2>/dev/null | awk '{print $1}')" "$(basename "$f")"
+         done < <(ls -1t "$(bdir)"/*.tar.gz 2>/dev/null)
+         [ "$n" -gt 0 ] || { warn "还没有备份"; continue; }
+         printf '\n'
+         v=$(ask "恢复" "要恢复第几份（直接回车返回，不改动当前数据）")
+         [ -n "$v" ] || continue
+         case "$v" in *[!0-9]*) warn "请输入编号"; continue ;; esac
+         if [ "$v" -lt 1 ] || [ "$v" -gt "$n" ]; then warn "编号超出范围"; continue; fi
+         local _auto="$AUTO"
+         AUTO=0
+         if confirm "恢复备份" "将用 $(basename "${list[$((v-1))]}") 覆盖当前 Bot 目录\n在跑的会先停止，失败自动回滚，确定？"; then
+           AUTO="$_auto"
+           restore_backup "${list[$((v-1))]}" || true
+         fi
+         AUTO="$_auto" ;;
+    esac
+  done
+}
+
+#------------------------------------------------------------
 #  主程序
 #------------------------------------------------------------
 # 被 source 时只载入函数，供自动化测试调用（正常执行不受影响）
@@ -4064,6 +4417,82 @@ case "${1:-}" in
       printf '没有安装：%s（~/%s 不存在）\n' "$nm" "$dr"
     fi
     exit 0 ;;
+  --config|--cfg|config)
+    shift || true
+    if [ $# -eq 0 ]; then
+      printf '当前设置（%s）：\n' "$(disp "$SETTINGS")"
+      printf '  gh_mirror=%s  （%s）\n' "$CFG_GH_MIRROR" "$(mirror_label "$CFG_GH_MIRROR")"
+      printf '  npm_registry=%s\n' "${CFG_NPM_REGISTRY:-（自动）}"
+      printf '  pip_index=%s\n' "${CFG_PIP_INDEX:-（自动）}"
+      printf '  auto_restart=%s  （0 关 / 1 开）\n' "$CFG_AUTO_RESTART"
+      printf '  keep_backups=%s\n' "$CFG_KEEP_BACKUPS"
+      printf '\n改法：%s config <键> <值>\n' "$CMDNAME"
+      printf '  gh_mirror   auto|direct|ghproxy|mihomo|jsdelivr|gcore|fastly 或自定义模板（__P__ 代表文件路径）\n'
+      printf '  npm_registry / pip_index   填地址，留空字符串恢复自动\n'
+      printf '  auto_restart  0|1      keep_backups  1-99\n'
+      exit 0
+    fi
+    _k="$1"; _v="${2:-}"
+    case "$_k" in
+      gh_mirror)
+        case "$_v" in
+          auto|direct|ghproxy|mihomo|jsdelivr|gcore|fastly|http://*|https://*) CFG_GH_MIRROR="$_v" ;;
+          *) printf '无效的 gh_mirror：%s\n' "$_v" >&2; exit 2 ;;
+        esac ;;
+      npm_registry)
+        case "$_v" in ''|http://*|https://*) CFG_NPM_REGISTRY="$_v" ;;
+          *) printf 'npm_registry 需以 http:// 或 https:// 开头\n' >&2; exit 2 ;;
+        esac ;;
+      pip_index)
+        case "$_v" in ''|http://*|https://*) CFG_PIP_INDEX="$_v" ;;
+          *) printf 'pip_index 需以 http:// 或 https:// 开头\n' >&2; exit 2 ;;
+        esac ;;
+      auto_restart)
+        case "$_v" in 0|1) CFG_AUTO_RESTART="$_v" ;;
+          *) printf 'auto_restart 只能是 0 或 1\n' >&2; exit 2 ;;
+        esac ;;
+      keep_backups)
+        case "$_v" in [1-9]|[1-9][0-9]) CFG_KEEP_BACKUPS="$_v" ;;
+          *) printf 'keep_backups 只能是 1-99\n' >&2; exit 2 ;;
+        esac ;;
+      *) printf '未知设置项：%s（支持 gh_mirror / npm_registry / pip_index / auto_restart / keep_backups）\n' "$_k" >&2; exit 2 ;;
+    esac
+    settings_save && printf '已保存：%s=%s（%s）\n' "$_k" "${_v:-空}" "$(disp "$SETTINGS")"
+    exit 0 ;;
+  --backup|backup)
+    shift || true
+    load_manifest
+    if [ "${1:-}" = all ] || [ "${1:-}" = --all ]; then
+      _any=0
+      for _l in "${BOTS[@]}"; do
+        _dr=$(f "$_l" 4)
+        if [ -d "$HOME/$_dr" ]; then _any=1; backup_bot "$_dr" || true; fi
+      done
+      [ "$_any" = 1 ] || printf '还没有安装任何 Bot。\n'
+      exit 0
+    fi
+    [ -n "${1:-}" ] || { printf '用法：%s --backup <all|编号|名称>\n' "$CMDNAME"; exit 2; }
+    _line=$(resolve_bot "$1") || { printf '清单里没有 "%s"，用 --list 看编号\n' "$1"; exit 2; }
+    backup_bot "$(f "$_line" 4)" || exit 1
+    exit 0 ;;
+  --backups|backups)
+    backups_say
+    exit 0 ;;
+  --restore|restore)
+    shift || true
+    load_manifest
+    [ -n "${1:-}" ] || { printf '用法：%s --restore <备份文件名|编号|名称>\n' "$CMDNAME"; exit 2; }
+    if [ -f "$1" ] || [ -f "$(bdir)/$(basename "$1")" ]; then
+      restore_backup "$1" || exit 1
+    else
+      _line=$(resolve_bot "$1") || { printf '既不是备份文件，也不是清单里的 Bot：%s（用 %s backups 查看备份）\n' "$1" "$CMDNAME"; exit 2; }
+      _dr=$(f "$_line" 4)
+      _latest=$(ls -1t "$(bdir)/$_dr"-*.tar.gz 2>/dev/null | head -n1)
+      [ -n "$_latest" ] || { printf '%s 还没有备份，先运行：%s --backup %s\n' "$_dr" "$CMDNAME" "$1"; exit 1; }
+      printf '用最近一份备份：%s\n' "$(basename "$_latest")"
+      restore_backup "$_latest" || exit 1
+    fi
+    exit 0 ;;
   --check|-c) do_check; exit 0 ;;
   --status|-s|--ps) load_manifest; do_status "${2:-}"; exit 0 ;;
   --logs|-g)
@@ -4088,6 +4517,10 @@ case "${1:-}" in
     printf '  bash %s --install 1 --start     装完直接起（全自动一步到位）\n' "$(basename "$0")"
     printf '  bash %s doctor                  环境自检：网络/端口/空间/依赖一次看全\n' "$(basename "$0")"
     printf '  bash %s update 1                增量更新（拉代码+装依赖，失败自动回滚）\n' "$(basename "$0")"
+    printf '  bash %s --backup 1              备份某个 Bot（或 --backup all 全部备份）\n' "$(basename "$0")"
+    printf '  bash %s --backups               查看备份列表\n' "$(basename "$0")"
+    printf '  bash %s --restore <文件|编号>   从备份恢复（在跑的会先停，失败自动回滚）\n' "$(basename "$0")"
+    printf '  bash %s --config [键 值]        查看/修改持久化设置（镜像源、npm/pip 源、自动重启、备份份数）\n' "$(basename "$0")"
     printf '  bash %s --uninstall 8           删除指定 Bot（含目录）\n' "$(basename "$0")"
     printf '  DRYRUN=1 bash %s                只打印命令，不真的执行\n\n' "$(basename "$0")"
     exit 0 ;;
@@ -4200,6 +4633,7 @@ while true; do
   done
   items+=("s" "运行状态（进程 / 端口 / 日志，实时刷新）")
   items+=("p" "协议端管理（接 QQ / 多平台）")
+  items+=("m" "设置与备份（镜像源 / 自动重启 / 备份恢复）")
   items+=("l" "查看 Bot 清单（含地址与类型）")
   items+=("u" "刷新 Bot 清单")
   items+=("c" "环境自检")
@@ -4213,6 +4647,7 @@ while true; do
     u|U) load_manifest; msg "清单" "来源：$MANIFEST_SRC\n条目：${#BOTS[@]} 个"; continue ;;
     s|S) do_status watch; continue ;;
     p|P) proto_menu; continue ;;
+    m|M) settings_menu; continue ;;
     c|C) do_check; continue ;;
     l|L) cls; do_list; msg "清单" "来源：$MANIFEST_SRC\n\n远端清单改了不用更新脚本，重启脚本就会拉到新地址"; continue ;;
   esac
